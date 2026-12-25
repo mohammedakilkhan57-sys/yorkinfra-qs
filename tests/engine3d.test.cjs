@@ -82,3 +82,48 @@ test('generate 3D from 2D + Revit-style Modify ops', () => {
   const none = Engine3D.generateModel(els.map((x) => ({ ...x, status: 'rejected' })), 0.02);
   assert.strictEqual(none.length, 0);
 });
+
+test('floor detection: filename, abbreviations, sheet text, uncertain asks', () => {
+  const d = (input) => Engine3D.detectFloor(input);
+  assert.strictEqual(d({ name: 'GF plan' }).key, 'ground');
+  assert.strictEqual(d({ name: 'A-102 First Floor Plan' }).key, 'first');
+  assert.strictEqual(d({ name: 'FF layout' }).key, 'first');
+  assert.strictEqual(d({ name: '2nd floor' }).key, 'second');
+  assert.strictEqual(d({ name: 'Basement parking' }).key, 'basement');
+  assert.strictEqual(d({ name: 'Roof Plan' }).key, 'roof');
+  assert.strictEqual(d({ name: 'plan', labels: [{ text: 'FIRST FLOOR PLAN' }] }).key, 'first');
+  assert.strictEqual(d({ name: 'plan', labels: [{ text: 'GROUND FLOOR PLAN' }] }).uncertain, false);
+  // Uncertain -> caller must ask user to select.
+  assert.strictEqual(d({ name: 'plan' }).uncertain, true);
+  assert.strictEqual(d({ name: 'plan' }).key, null);
+  assert.strictEqual(d({ name: 'house_SF' }).uncertain, true); // SF weak / sq-ft ambiguity
+  assert.strictEqual(d({ name: '1500 SF villa' }).uncertain, true);
+  assert.strictEqual(d({ name: 'GF and FF' }).uncertain, true); // conflict
+});
+
+test('floor assignment stacks 3D elevation and BOQ groups per floor + total', () => {
+  assert.strictEqual(Engine3D.floorElevation('basement'), -3);
+  assert.strictEqual(Engine3D.floorElevation('ground'), 0);
+  assert.strictEqual(Engine3D.floorElevation('first'), 3);
+  assert.strictEqual(Engine3D.floorElevation('second', 3.3), 6.6);
+  assert.strictEqual(Engine3D.floorElevation('roof'), 9);
+  const els = fixture().map((x) => ({ ...x, status: 'accepted', verified: true }));
+  const first = Engine3D.assignFloor(els, 'first');
+  assert.ok(first.every((x) => x.floorKey === 'first' && x.level === 'First floor' && x.elevation === 3));
+  const model = Engine3D.generateModel(first, 0.02);
+  assert.ok(model.filter((m) => m.kind === 'wall').every((m) => m.z === 3 && m.floorKey === 'first'));
+  assert.ok(model.find((m) => m.kind === 'door').z === 3);
+  assert.ok(model.find((m) => m.kind === 'window').z === 3.9);
+  assert.ok(model.find((m) => m.kind === 'slab').z === 2.85);
+  const ground = Engine3D.assignFloor(els, 'ground');
+  const boq = Engine3D.boqByFloor([
+    { floorKey: 'ground', scale: 0.02, elements: ground },
+    { floorKey: 'first', scale: 0.02, elements: first },
+    { floorKey: 'second', scale: 0.02, elements: els.map((x) => ({ ...x, status: 'pending' })) },
+  ]);
+  assert.deepStrictEqual(boq.floors.map((r) => r.key), ['ground', 'first', 'second']);
+  assert.ok(boq.floors[0].wallVolume > 0 && boq.floors[0].floorArea > 0 && boq.floors[0].openings === 2);
+  assert.strictEqual(boq.floors[2].wallVolume, 0); // pending never counts
+  assert.ok(Math.abs(boq.total.wallVolume - 2 * boq.floors[0].wallVolume) < 1e-9);
+  assert.strictEqual(boq.total.openings, 4);
+});
