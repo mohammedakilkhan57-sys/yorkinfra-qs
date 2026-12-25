@@ -262,18 +262,37 @@ function preview() {
     draft.map((pt, i) => pointSvg(pt, c, i)).join('') +
     '</g>';
 }
+let pendingMeasure = null;
+function startMeasuring() {
+  if (!sheet()) {
+    notify('Import a drawing first, then click Measure.');
+    importDrawing();
+    return;
+  }
+  activate(group()?.type || 'area');
+}
+function resumePendingMeasure() {
+  if (!pendingMeasure || !sheet()?.scale) return false;
+  const pending = pendingMeasure;
+  pendingMeasure = null;
+  activate(pending.kind, pending.negative);
+  return true;
+}
 function activate(kind, negative = false) {
   if (kind === 'scale' && sheet()?.locked) return scaleMenu();
   if (traceMode) resetCAD();
   if (!sheet() && kind !== 'select') {
+    notify('Import a drawing first, then click Measure.');
     importDrawing();
     return;
   }
   if (units[kind] && kind !== 'count' && !sheet().scale) {
+    pendingMeasure = { kind, negative };
     activate('scale');
-    notify('Calibrate this sheet before measuring.');
+    notify('Calibrate this sheet first — measuring starts straight after.');
     return;
   }
+  if (units[kind] || kind === 'select') pendingMeasure = null;
   pointer = null;
   markId = null;
   draft = [];
