@@ -4,3 +4,7 @@
 #engine3dView { min-height: 420px; background: #eef3f7; border: 1px solid var(--rule, #d5dee6); border-radius: 10px; overflow: hidden; }
 #engine3dPanel .inspect label { display: block; margin: 6px 0; }
 #engine3dPanel .flow label { flex: 1 1 30%; }
+.engine-floor { display: grid; grid-template-columns: minmax(0,1fr) 104px; gap: 8px; align-items: end; }
+.engine-floor label { display: block; min-width: 0; }
+.engine-floor select, .engine-floor input { width: 100%; box-sizing: border-box; }
+#engine-overlay line, #engine-overlay polygon { vector-effect: non-scaling-stroke; }
