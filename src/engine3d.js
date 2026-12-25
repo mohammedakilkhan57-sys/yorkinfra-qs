@@ -266,6 +266,7 @@ const Engine3D = (() => {
   function generateModel(elements, scale, opts = {}) {
     const s = scale > 0 ? scale : 0.02; // fallback labelled by caller
     const live = elements.filter((x) => x.status !== 'rejected');
+    const elevOf = (x) => x.elevation ?? floorElevation(x.floorKey || opts.floorKey, x.floorHeight || opts.floorHeight);
     const pts = live.flatMap((x) => x.p);
     if (!pts.length) return [];
     const b = bbox(pts);
@@ -278,7 +279,7 @@ const Engine3D = (() => {
           c = toM(x.p[x.p.length - 1]);
         model.push({
           id: nid('m3'), sourceId: x.id, kind: 'wall', name: x.name,
-          x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z: 0,
+          x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z: elevOf(x), floorKey: x.floorKey, elevation: elevOf(x),
           length: Math.max(0.1, dist(a, c)), width: q.thickness, height: x.height || 3,
           angle: (Math.atan2(c[1] - a[1], c[0] - a[0]) * 180) / Math.PI,
           material: x.material, level: x.level, verified: !!x.verified, status: x.status,
@@ -288,7 +289,7 @@ const Engine3D = (() => {
           bb = bbox(poly);
         model.push({
           id: nid('m3'), sourceId: x.id, kind: x.kind === 'slab' ? 'slab' : 'floor', name: x.name,
-          x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2, z: 0, poly,
+          x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2, z: elevOf(x), floorKey: x.floorKey, elevation: elevOf(x), poly,
           length: Math.max(0.1, bb.x1 - bb.x0), width: Math.max(0.1, bb.y1 - bb.y0),
           height: x.kind === 'slab' ? 0.15 : 0.05, angle: 0,
           material: x.material, level: x.level, verified: !!x.verified, status: x.status,
@@ -298,7 +299,7 @@ const Engine3D = (() => {
         const isWin = x.openingType === 'window' || /^W/.test(x.name);
         model.push({
           id: nid('m3'), sourceId: x.id, kind: isWin ? 'window' : 'door', name: x.name,
-          x: c[0], y: c[1], z: isWin ? 0.9 : 0,
+          x: c[0], y: c[1], z: elevOf(x) + (isWin ? 0.9 : 0), floorKey: x.floorKey, elevation: elevOf(x),
           length: q.width || (isWin ? 1.2 : 0.9), width: 0.1, height: isWin ? 1.2 : x.height || 2.1,
           angle: x.angle || 0, material: x.material, level: x.level,
           verified: !!x.verified, status: x.status,
@@ -307,11 +308,15 @@ const Engine3D = (() => {
     }
     if (opts.slab !== false && !model.some((m) => m.kind === 'slab')) {
       const bb = bbox(model.flatMap((m) => m.poly || [[m.x, m.y]]));
+      const fk = live[0]?.floorKey || opts.floorKey || 'ground';
+      const elev = floorElevation(fk, opts.floorHeight);
       model.unshift({
-        id: nid('m3'), kind: 'slab', name: 'Ground slab (auto)', x: (bb.x0 + bb.x1) / 2,
-        y: (bb.y0 + bb.y1) / 2, z: -0.15, length: Math.max(0.1, bb.x1 - bb.x0),
+        id: nid('m3'), kind: 'slab', name: (floorByKey(fk)?.label || 'Ground') + ' slab (auto)',
+        x: (bb.x0 + bb.x1) / 2,
+        y: (bb.y0 + bb.y1) / 2, z: elev - 0.15, floorKey: fk, elevation: elev,
+        length: Math.max(0.1, bb.x1 - bb.x0),
         width: Math.max(0.1, bb.y1 - bb.y0), height: 0.15, angle: 0,
-        material: 'RCC M25', level: 'Ground', verified: false, status: 'pending',
+        material: 'RCC M25', level: floorByKey(fk)?.label || 'Ground', verified: false, status: 'pending',
       });
     }
     return model;
@@ -336,7 +341,97 @@ const Engine3D = (() => {
     m.kind === 'wall' ? m.length * m.width * m.height
     : m.kind === 'door' || m.kind === 'window' ? 1
     : m.length * m.width;
-  return { detect, quantities, summary, lengthPx, polygonArea, bbox, centroid, moveElement, resizeElement, rotateElement, generateModel, modify, modelQty, tagOf };
+  // ---- Floor detection / assignment ----
+  // Canonical stack. Elevation = storey * floorHeight (default 3 m).
+  const FLOORS = [
+    { key: 'basement', label: 'Basement', level: 'Basement', storey: -1 },
+    { key: 'ground', label: 'Ground floor', level: 'G \u00b7 Ground floor', storey: 0 },
+    { key: 'first', label: 'First floor', level: '1st floor', storey: 1 },
+    { key: 'second', label: 'Second floor', level: '2nd floor', storey: 2 },
+    { key: 'roof', label: 'Roof', level: 'Roof', storey: 3 },
+  ];
+  const floorByKey = (key) => FLOORS.find((f) => f.key === key) || null;
+  const floorElevation = (key, floorHeight = 3) =>
+    (floorByKey(key)?.storey ?? 0) * (floorHeight > 0 ? floorHeight : 3);
+  // Patterns per floor; abbreviations need token boundaries so e.g. a
+  // 1500 SF area note or a "W1" tag never reads as a floor.
+  const FLOOR_PATTERNS = [
+    ['basement', /\b(basement|cellar|bsmt|lower ground)\b/i, 0.95],
+    ['basement', /(?:^|[\s_\-./(])B\s?-?1(?:$|[\s_\-./)])/i, 0.7],
+    ['roof', /\b(roof plan|roof level|roof floor|terrace plan|terrace floor)\b/i, 0.95],
+    ['roof', /(?:^|[\s_\-./(])RF(?:$|[\s_\-./)])/, 0.7],
+    ['ground', /\b(ground floor|ground level|g\.?\s?floor|floor\s?0|level\s?0|l0)\b/i, 0.95],
+    ['ground', /(?:^|[\s_\-./(])(GF|G\/F)(?:$|[\s_\-./)])/i, 0.85],
+    ['first', /\b(first floor|1st floor|floor\s?1|level\s?1|l1)\b/i, 0.95],
+    ['first', /(?:^|[\s_\-./(])(FF|F\/F)(?:$|[\s_\-./)])/i, 0.85],
+    ['second', /\b(second floor|2nd floor|floor\s?2|level\s?2|l2)\b/i, 0.95],
+    // SF = second floor only as a filename/title token, never after a number (sq ft).
+    ['second', /(?:^|[\s_\-./(])SF(?:$|[\s_\-./)])/, 0.75],
+  ];
+  // detectFloor({name, code, labels:[{text}|string], texts:[]})
+  // -> {key,label,confidence,source,evidence,uncertain,candidates}
+  // Uncertain (no hit, weak hit, or conflicting floors) => caller must ask.
+  function detectFloor(input = {}) {
+    const fields = [
+      ['filename', [input.name, input.code].filter(Boolean).join(' '), 1],
+      ['sheet text', [...(input.labels || []).map((t) => t?.text ?? t), ...(input.texts || [])]
+        .filter(Boolean).join(' \n '), 0.95],
+    ];
+    const hits = new Map();
+    for (const [source, text, weight] of fields) {
+      if (!text) continue;
+      for (const [key, re, conf] of FLOOR_PATTERNS) {
+        const m = String(text).match(re);
+        if (!m) continue;
+        const score = conf * weight;
+        const prev = hits.get(key);
+        if (!prev || score > prev.confidence)
+          hits.set(key, { key, confidence: score, source, evidence: m[0].trim() });
+      }
+    }
+    const candidates = [...hits.values()].sort((a, b) => b.confidence - a.confidence);
+    const top = candidates[0];
+    if (!top)
+      return { key: null, label: '', confidence: 0, source: '', evidence: '', uncertain: true, candidates };
+    const conflict = candidates[1] && candidates[1].confidence >= top.confidence - 0.15;
+    return {
+      ...top,
+      label: floorByKey(top.key).label,
+      uncertain: conflict || top.confidence < 0.8,
+      candidates,
+    };
+  }
+  // Stamp floor identity + stacked elevation onto traced elements.
+  function assignFloor(elements, key, floorHeight = 3) {
+    const f = floorByKey(key) || FLOORS[1];
+    const elevation = floorElevation(f.key, floorHeight);
+    return (elements || []).map((x) => ({
+      ...x, floorKey: f.key, level: f.label, elevation, floorHeight,
+    }));
+  }
+  // Accepted-element quantities grouped per floor, plus grand total.
+  function boqByFloor(sheets) {
+    const by = {};
+    for (const sh of sheets || []) {
+      const key = sh.floorKey || 'ground';
+      const row = (by[key] ??= {
+        key, label: floorByKey(key)?.label || key, elevation: floorElevation(key, sh.floorHeight),
+        walls: 0, wallLength: 0, wallVolume: 0, floorArea: 0, openings: 0,
+      });
+      const sum = summary((sh.elements || []).filter((x) => x.status === 'accepted'), sh.scale || 0);
+      row.walls += sum.walls; row.wallLength += sum.wallLength;
+      row.wallVolume += sum.wallVolume; row.floorArea += sum.floorArea;
+      row.openings += sum.openings;
+    }
+    const floors = FLOORS.map((f) => by[f.key]).filter(Boolean);
+    const total = floors.reduce((t, r) => ({
+      walls: t.walls + r.walls, wallLength: t.wallLength + r.wallLength,
+      wallVolume: t.wallVolume + r.wallVolume, floorArea: t.floorArea + r.floorArea,
+      openings: t.openings + r.openings,
+    }), { walls: 0, wallLength: 0, wallVolume: 0, floorArea: 0, openings: 0 });
+    return { floors, total };
+  }
+  return { detect, quantities, summary, lengthPx, polygonArea, bbox, centroid, moveElement, resizeElement, rotateElement, generateModel, modify, modelQty, tagOf, FLOORS, floorByKey, floorElevation, detectFloor, assignFloor, boqByFloor };
 })();
 if (typeof module !== 'undefined') module.exports = Engine3D;
 
@@ -349,8 +444,85 @@ const engineOf = (s) => (s.engine ??= { elements: [], model: [], source: '', det
 const effScale = (s) => s?.scale || s?.nativeScale || 0;
 const engineColors = { wall: '#d55757', room: '#008e81', opening: '#d7830a', slab: '#2876d6' };
 
+// ---- Floor assignment (detect -> auto-assign, or ask the user) ----
+const floorPromptQueue = [];
+let floorPromptOpen = false;
+function ensureFloorLevel(key) {
+  const f = Engine3D.floorByKey(key) || Engine3D.FLOORS[1];
+  let i = project.levels.findIndex((n) => n.toLowerCase() === f.level.toLowerCase());
+  if (i < 0) i = project.levels.findIndex((n) => Engine3D.detectFloor({ name: n }).key === f.key);
+  if (i < 0) { project.levels.push(f.level); i = project.levels.length - 1; } // append: never shift indices
+  return i;
+}
+// Apply a floor to sheet + traced elements + 3D model + engine BOQ groups.
+function applySheetFloor(s, key, floorHeight) {
+  const f = Engine3D.floorByKey(key) || Engine3D.FLOORS[1];
+  const h = floorHeight > 0 ? floorHeight : s.floorHeight || 3;
+  const oldElev = Engine3D.floorElevation(s.floorKey || 'ground', s.floorHeight || 3);
+  const elev = Engine3D.floorElevation(f.key, h);
+  s.floorKey = f.key;
+  s.floorHeight = h;
+  s.floor = ensureFloorLevel(f.key);
+  const eng = engineOf(s);
+  eng.elements = Engine3D.assignFloor(eng.elements, f.key, h);
+  for (const m of eng.model) {
+    m.floorKey = f.key; m.level = f.label; m.elevation = elev;
+    m.z = (m.z || 0) + (elev - oldElev);
+  }
+  for (const g of project.groups)
+    if (g.engineSheet === s.id) { g.floor = s.floor; g.floorKey = f.key; }
+  return f;
+}
+function floorSelectDialog(s, det) {
+  floorPromptOpen = true;
+  const guess = det.key || Engine3D.FLOORS[project.floor]?.key || 'ground';
+  dialog(
+    'Which floor is this drawing?',
+    '<p class="muted">' + e(s.name || s.code || 'Imported sheet') +
+      (det.key
+        ? ' — floor looks like <b>' + e(det.label) + '</b> (' + Math.round(det.confidence * 100) +
+          '% from ' + e(det.source) + ': \u201c' + e(det.evidence) + '\u201d) but it is not certain.'
+        : ' — no floor found in the filename or sheet text.') +
+      ' Select the floor so the 3D model stacks at the right level and BOQ groups go to that floor.</p>' +
+      choose('Floor', 'floorKey', Engine3D.FLOORS.map((f) => [f.key, f.label + ' (level ' +
+        (Engine3D.floorElevation(f.key) >= 0 ? '+' : '') + Engine3D.floorElevation(f.key).toFixed(1) + ' m)']), guess) +
+      field('Floor height m (stacking)', 'floorHeight', s.floorHeight || 3, 'number'),
+    (x) => {
+      change(() => applySheetFloor(s, x.floorKey, +x.floorHeight || 3));
+      notify('Assigned to ' + Engine3D.floorByKey(x.floorKey).label + ' — 3D level ' +
+        Engine3D.floorElevation(x.floorKey, +x.floorHeight || 3).toFixed(1) + ' m, BOQ groups follow this floor.');
+    },
+    'Assign floor',
+  );
+  modal.addEventListener('close', () => {
+    floorPromptOpen = false;
+    const next = floorPromptQueue.shift();
+    if (next) setTimeout(() => floorSelectDialog(next.s, next.det), 60);
+  }, { once: true });
+}
+function assignDetectedFloor(s) {
+  if (s.floorKey) return; // already assigned (editable in 3D Engine panel)
+  const det = Engine3D.detectFloor({ name: s.name, code: s.code, labels: s.labels || [] });
+  s.floorDetect = det;
+  if (det.key && !det.uncertain) {
+    applySheetFloor(s, det.key);
+    save();
+    notify('Floor detected: ' + det.label + ' (' + Math.round(det.confidence * 100) + '% from ' +
+      det.source + ') — auto-assigned. Change it in 3D Engine if wrong.');
+  } else if (floorPromptOpen || modal.open) {
+    floorPromptQueue.push({ s, det });
+    if (!floorPromptOpen)
+      modal.addEventListener('close', () => {
+        const next = floorPromptQueue.shift();
+        if (next && !floorPromptOpen) setTimeout(() => floorSelectDialog(next.s, next.det), 60);
+      }, { once: true });
+  }
+  else floorSelectDialog(s, det);
+}
 async function autoDetectSheet(s, opts = {}) {
-  if (!s || s.engine?.elements?.length) return;
+  if (!s) return;
+  assignDetectedFloor(s);
+  if (s.engine?.elements?.length) return;
   const source = s.original ? 'dxf' : s.pdf ? 'pdf' : 'image';
   let vectors = s.vectors || [];
   if (!vectors.length && s.src) {
@@ -363,7 +535,7 @@ async function autoDetectSheet(s, opts = {}) {
     return;
   }
   const elements = Engine3D.detect({ vectors, labels: s.labels || [], w: s.w, h: s.h, source });
-  s.engine = { elements, model: [], source, detectedAt: new Date().toISOString() };
+  s.engine = { elements: Engine3D.assignFloor(elements, s.floorKey || 'ground', s.floorHeight || 3), model: [], source, detectedAt: new Date().toISOString() };
   save();
   if (sheet() === s && page === 'takeoff') render();
   notify(
@@ -514,7 +686,36 @@ function engineInspector() {
       btn('engine:delete:' + sel.id, 'trash-2', 'Delete', 'danger tiny') +
       '</div></div>';
   }
-  return head + warn + edit + list;
+  const floorEdit =
+    '<div class="pad"><div class="flow"><b class="grow">Floor</b><span class="tiny muted">' +
+    (s.floorDetect?.key
+      ? 'detected ' + e(s.floorDetect.label) + ' ' + Math.round(s.floorDetect.confidence * 100) + '% (' + e(s.floorDetect.source) + ')'
+      : 'not detected') +
+    ' · 3D level ' + Engine3D.floorElevation(s.floorKey, s.floorHeight).toFixed(1) + ' m</span></div>' +
+    '<div class="flow"><label class="grow">Assign floor<select data-engine-floor>' +
+    Engine3D.FLOORS.map((f) => '<option value="' + f.key + '"' +
+      ((s.floorKey || 'ground') === f.key ? ' selected' : '') + '>' + f.label + '</option>').join('') +
+    '</select></label>' +
+    '<label>Floor height m<input data-engine-floor-height type="number" step="any" min="0.5" value="' +
+    (s.floorHeight || 3) + '"></label></div>' +
+    '<p class="tiny muted">Changing floor restacks the 3D model and moves this sheet\u2019s engine BOQ groups.</p></div>';
+  const perFloor = Engine3D.boqByFloor(project.sheets.map((sh) => ({
+    floorKey: sh.floorKey, floorHeight: sh.floorHeight, scale: effScale(sh),
+    elements: engineOf(sh).elements,
+  })));
+  const shownFloors = perFloor.floors.filter((r) => r.walls || r.floorArea || r.openings);
+  const floorBoq = shownFloors.length
+    ? '<div class="head">BOQ by floor (accepted trace)</div><div class="pad">' +
+      shownFloors.map((r) =>
+        '<div class="data">' + e(r.label) + ' (' + (r.elevation >= 0 ? '+' : '') + r.elevation.toFixed(1) + ' m)<b>' +
+        'walls ' + quantityText(r.wallVolume, 'm\u00b3') + ' · floor ' + quantityText(r.floorArea, 'm\u00b2') +
+        ' · openings ' + r.openings + '</b></div>').join('') +
+      '<div class="data"><b>All floors total</b><b>walls ' + quantityText(perFloor.total.wallVolume, 'm\u00b3') +
+      ' · floor ' + quantityText(perFloor.total.floorArea, 'm\u00b2') + ' · openings ' +
+      perFloor.total.openings + '</b></div>' +
+      '<p class="tiny muted">Workbook floor filter gives priced per-floor totals; All floors is the grand total.</p></div>'
+    : '';
+  return head + warn + floorEdit + edit + list + floorBoq;
 }
 function engineAction(key) {
   const parts = String(key).split(':');
@@ -605,7 +806,7 @@ function engineAction(key) {
           id: 'manual-' + Date.now().toString(36), kind, name: kind + ' (manual)', p,
           confidence: 1, source: 'manual', status: 'accepted', verified: true,
           height: kind === 'wall' ? 3 : kind === 'opening' ? 2.1 : 0.15, thickness: 0.23,
-          width: 0.9, material: '', level: 'Ground',
+          width: 0.9, material: '', level: Engine3D.floorByKey(s.floorKey)?.label || 'Ground', floorKey: s.floorKey || 'ground', elevation: Engine3D.floorElevation(s.floorKey, s.floorHeight),
         };
         eng.elements.push(item);
         engineSel = item.id;
@@ -626,15 +827,21 @@ function engineToBOQ(s) {
   if (!scale) return notify('Calibrate the sheet scale first — BOQ quantities need real dimensions.');
   const accepted = eng.elements.filter((x) => x.status === 'accepted');
   if (!accepted.length) return notify('Accept at least one traced element first.');
+  const floorLabel = Engine3D.floorByKey(s.floorKey)?.label || project.levels[s.floor] || 'Ground floor';
+  const oldRates = {};
+  for (const g of project.groups) if (g.engineSheet === s.id) oldRates[g.code] = g.rate;
   const mk = (code, name, type, unit, marks, depth) => ({
-    id: id(), code, name, type, unit, marks, depth: depth || 0.15, rate: 0,
-    color: colors[project.groups.length % colors.length], floor: project.floor,
-    source: '3D engine (verified trace)',
+    id: id(), code, name: name + ' \u00b7 ' + floorLabel, type, unit, marks, depth: depth || 0.15,
+    rate: oldRates[code] || 0,
+    color: colors[project.groups.length % colors.length], floor: s.floor, floorKey: s.floorKey || 'ground',
+    engineSheet: s.id,
+    source: '3D engine (verified trace) \u00b7 ' + floorLabel,
   });
   const walls = accepted.filter((x) => x.kind === 'wall');
   const rooms = accepted.filter((x) => x.kind === 'room' || x.kind === 'slab');
   const openings = accepted.filter((x) => x.kind === 'opening');
   change(() => {
+    project.groups = project.groups.filter((g) => g.engineSheet !== s.id); // re-assign, no duplicates
     if (walls.length)
       project.groups.push(mk('E3-WALL', 'Walls (3D engine trace)', 'volume', 'm³',
         walls.map((x) => {
@@ -651,7 +858,7 @@ function engineToBOQ(s) {
       project.groups.push(mk('E3-OPEN', 'Openings (3D engine trace)', 'count', 'No.',
         openings.map((x) => ({ id: id(), sheet: s.id, name: x.name, p: [x.p[0]] }))));
   });
-  notify('Accepted traced elements added to BOQ. Set rates in the Workbook.');
+  notify('Accepted traced elements added to BOQ under ' + floorLabel + '. Set rates in the Workbook (floor filter = per-floor total, All floors = grand total).');
 }
 function generate3D(s) {
   const eng = engineOf(s);
@@ -661,7 +868,7 @@ function generate3D(s) {
   if (!use.length) return notify('No elements to generate from — accept some traced elements.');
   const scale = effScale(s);
   change(() => {
-    eng.model = Engine3D.generateModel(use, scale || 0.02);
+    eng.model = Engine3D.generateModel(use, scale || 0.02, { floorKey: s.floorKey, floorHeight: s.floorHeight });
     modelSel = eng.model.find((m) => m.kind === 'wall')?.id || eng.model[0]?.id;
   });
   show3DEditor(s, !accepted.length, !scale);
@@ -817,6 +1024,16 @@ if (typeof document !== 'undefined') {
     if (modal.open) render3DEditor(s);
   });
   document.addEventListener('change', (ev) => {
+    if (ev.target.dataset && ('engineFloor' in ev.target.dataset || 'engineFloorHeight' in ev.target.dataset)) {
+      const s = sheet();
+      if (!s) return;
+      const key = 'engineFloor' in ev.target.dataset ? ev.target.value : s.floorKey || 'ground';
+      const h = 'engineFloorHeight' in ev.target.dataset ? +ev.target.value || 3 : s.floorHeight || 3;
+      change(() => applySheetFloor(s, key, h));
+      notify('Floor: ' + Engine3D.floorByKey(key).label + ' · 3D level ' +
+        Engine3D.floorElevation(key, h).toFixed(1) + ' m · engine BOQ groups moved to this floor.');
+      return;
+    }
     const f = ev.target.dataset?.modelField || ev.target.dataset?.engineField;
     if (!f) return;
     const s = sheet();

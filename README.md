@@ -89,6 +89,18 @@ drag white handles to reshape, or resize/rotate/nudge/delete/copy it, and
 edit name, height, thickness and opening width. Areas, wall lengths and
 volumes calculate automatically once the sheet scale is calibrated.
 
+**Floor detection:** on import the engine reads the filename, sheet title
+and sheet text for Ground / First / Second / Basement / Roof (including
+GF/FF and "first floor" style titles). A confident match auto-assigns the
+sheet; if it is uncertain or conflicting, a dialog asks you to select the
+floor before assigning. The floor sets the stacked 3D level (basement
+-3 m, ground 0, first +3 m, second +6 m, roof +9 m at the default 3 m
+floor height, editable) and sends engine BOQ groups to that floor — use
+the Workbook floor filter for per-floor priced totals and **All floors**
+for the grand total; the 3D Engine panel also summarises accepted
+quantities per floor plus total. Floor assignment stays editable in the
+3D Engine panel and restacks the model / moves its BOQ groups.
+
 **Generate 3D from 2D** builds an editable 3D model (walls, floors/slab,
 doors, windows) from accepted elements — or pending candidates, clearly
 labelled, if none are accepted yet. In the Revit-style Modify editor, click
