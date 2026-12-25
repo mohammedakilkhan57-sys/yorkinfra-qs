@@ -4,26 +4,26 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>York QS · Quantity surveying</title>
-    <link rel="stylesheet" href="src/app.css?v=20261226a" />
-    <link rel="stylesheet" href="src/measure.css?v=20261226a" />
-    <link rel="stylesheet" href="src/trace.css?v=20261226a" />
-    <link rel="stylesheet" href="src/detail.css?v=20261226a" />
-    <link rel="stylesheet" href="src/engine3d.css?v=20261226a" />
+    <link rel="stylesheet" href="src/app.css?v=20261226b" />
+    <link rel="stylesheet" href="src/measure.css?v=20261226b" />
+    <link rel="stylesheet" href="src/trace.css?v=20261226b" />
+    <link rel="stylesheet" href="src/detail.css?v=20261226b" />
+    <link rel="stylesheet" href="src/engine3d.css?v=20261226b" />
     <!-- Critical layout inline: Generate-3D dialog + floor panel must lay out
          correctly even if a cached/missing external stylesheet is served. -->
     <style id="yqs-critical">
       dialog.model-dialog{width:min(1180px,96vw)!important;max-width:96vw!important;max-height:94dvh!important;overflow:hidden!important;box-sizing:border-box}
       dialog.model-dialog .content{overflow-y:auto!important;overflow-x:hidden!important;max-height:calc(94dvh - 58px);box-sizing:border-box}
-      dialog.model-dialog .model-grid{display:grid!important;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr)!important;gap:16px;align-items:start;min-width:0}
-      #engine3dView{position:relative!important;min-width:0!important;height:clamp(340px,62dvh,620px)!important;background:#eef3f7;border:1px solid #d5dee6;border-radius:10px;overflow:hidden!important}
+      dialog.model-dialog .model-grid{display:flex!important;gap:16px;align-items:flex-start;min-width:0;width:100%;box-sizing:border-box}
+      #engine3dView{position:relative!important;flex:1 1 62%!important;min-width:0!important;height:clamp(340px,62dvh,620px)!important;background:#eef3f7;border:1px solid #d5dee6;border-radius:10px;overflow:hidden!important}
       #engine3dView canvas{position:absolute!important;inset:0!important;display:block!important;width:100%!important;height:100%!important}
-      #engine3dPanel{min-width:0!important;max-height:clamp(340px,62dvh,620px);overflow-y:auto!important;overflow-x:hidden!important}
+      #engine3dPanel{flex:0 1 340px!important;min-width:0!important;max-height:clamp(340px,62dvh,620px);overflow-y:auto!important;overflow-x:hidden!important}
       #engine3dPanel input,#engine3dPanel select{min-width:0;max-width:100%;box-sizing:border-box}
       .engine-floor-head{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
       .engine-floor{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,104px)!important;gap:8px;align-items:end;min-width:0}
       .engine-floor label{display:block;min-width:0;overflow:hidden}
       .engine-floor select,.engine-floor input{width:100%!important;min-width:0;max-width:100%;box-sizing:border-box}
-      @media (max-width:820px){dialog.model-dialog .model-grid{grid-template-columns:minmax(0,1fr)!important}#engine3dView{height:46dvh!important;min-height:280px}#engine3dPanel{max-height:none;overflow:visible!important}}
+      @media (max-width:820px){dialog.model-dialog .model-grid{flex-direction:column!important}#engine3dView,#engine3dPanel{flex:1 1 auto!important;width:100%!important}#engine3dView{height:46dvh!important;min-height:280px}#engine3dPanel{max-height:none;overflow:visible!important}}
     </style>
   </head>
   <body>
@@ -32,30 +32,30 @@
     <dialog id="modal"></dialog>
     <div id="toast" role="status" aria-live="polite"></div>
     <input type="file" hidden id="pick" />
-    <script src="vendor/icons.js?v=20261226a"></script>
-    <script src="vendor/pdfjs.js?v=20261226a"></script>
-    <script src="src/units.js?v=20261226a"></script>
-    <script src="src/estimate.js?v=20261226a"></script>
-    <script src="src/core.js?v=20261226a"></script>
-    <script src="src/quantities.js?v=20261226a"></script>
-    <script src="src/geometry.js?v=20261226a"></script>
-    <script src="src/files.js?v=20261226a"></script>
-    <script src="src/plan.js?v=20261226a"></script>
-    <script src="vendor/dxf.js?v=20261226a"></script>
-    <script src="vendor/model.js?v=20261226a"></script>
-    <script src="src/model.js?v=20261226a"></script>
-    <script src="src/review.js?v=20261226a"></script>
-    <script src="src/ui.js?v=20261226a"></script>
-    <script src="src/drawing.js?v=20261226a"></script>
-    <script src="src/workbook.js?v=20261226a"></script>
-    <script src="src/calculator.js?v=20261226a"></script>
-    <script src="src/trace.js?v=20261226a"></script>
-    <script src="src/display.js?v=20261226a"></script>
-    <script src="src/scale.js?v=20261226a"></script>
-    <script src="src/quality.js?v=20261226a"></script>
-    <script src="src/takeoff.js?v=20261226a"></script>
-    <script src="src/detect.js?v=20261226a"></script>
-    <script src="src/engine3d.js?v=20261226a"></script>
-    <script src="src/app.js?v=20261226a"></script>
+    <script src="vendor/icons.js?v=20261226b"></script>
+    <script src="vendor/pdfjs.js?v=20261226b"></script>
+    <script src="src/units.js?v=20261226b"></script>
+    <script src="src/estimate.js?v=20261226b"></script>
+    <script src="src/core.js?v=20261226b"></script>
+    <script src="src/quantities.js?v=20261226b"></script>
+    <script src="src/geometry.js?v=20261226b"></script>
+    <script src="src/files.js?v=20261226b"></script>
+    <script src="src/plan.js?v=20261226b"></script>
+    <script src="vendor/dxf.js?v=20261226b"></script>
+    <script src="vendor/model.js?v=20261226b"></script>
+    <script src="src/model.js?v=20261226b"></script>
+    <script src="src/review.js?v=20261226b"></script>
+    <script src="src/ui.js?v=20261226b"></script>
+    <script src="src/drawing.js?v=20261226b"></script>
+    <script src="src/workbook.js?v=20261226b"></script>
+    <script src="src/calculator.js?v=20261226b"></script>
+    <script src="src/trace.js?v=20261226b"></script>
+    <script src="src/display.js?v=20261226b"></script>
+    <script src="src/scale.js?v=20261226b"></script>
+    <script src="src/quality.js?v=20261226b"></script>
+    <script src="src/takeoff.js?v=20261226b"></script>
+    <script src="src/detect.js?v=20261226b"></script>
+    <script src="src/engine3d.js?v=20261226b"></script>
+    <script src="src/app.js?v=20261226b"></script>
   </body>
 </html>
