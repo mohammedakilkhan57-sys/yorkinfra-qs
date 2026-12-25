@@ -1,0 +1,172 @@
+#toast {
+  pointer-events: none;
+  width: max-content;
+}
+body:has(.cmdline) #toast {
+  bottom: 94px;
+}
+@media (max-width: 960px) {
+  body:has(.cmdline) #toast {
+    bottom: 133px;
+  }
+}
+.mode-switch {
+  border: 1px solid #d4dce5;
+  border-radius: 7px;
+  background: white;
+  padding: 2px;
+  gap: 2px;
+}
+.mode-switch button {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+.mode-switch .on,
+.cad-toolbar .on {
+  background: #233d56;
+  color: white;
+  box-shadow: none;
+}
+.cad-toolbar .on .icon {
+  color: white;
+}
+.cad-toolbar {
+  scrollbar-width: thin;
+  gap: 2px;
+  padding: 5px 10px;
+  min-height: 47px;
+}
+.cad-toolbar button {
+  padding: 7px 8px;
+  font-size: 12px;
+}
+.cad-toolbar .icon {
+  height: 15px;
+  width: 15px;
+}
+.cad-toolbar .sep {
+  margin-inline: 3px;
+}
+#traces [data-entity] {
+  cursor: pointer;
+}
+#traces [data-entity]:hover > *:last-child {
+  stroke: #e57619;
+}
+#traces [data-grip] {
+  cursor: move;
+}
+.trace-controls {
+  border-bottom: 1px solid var(--rule);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 10px;
+}
+.trace-controls button {
+  font-size: 12px;
+  padding: 6px 5px;
+  white-space: normal;
+}
+.cad-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin-bottom: 13px;
+}
+.cad-list button {
+  font-size: 12px;
+  justify-content: flex-start;
+  padding: 4px 0;
+  color: #354b64;
+}
+.cad-list kbd {
+  min-width: 32px;
+  text-align: center;
+}
+.cmdline {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 14px;
+  background: #20354d;
+  color: #f6f9ff;
+}
+.cmdline .flow:first-child {
+  min-width: 0;
+}
+.cmdline strong {
+  color: #ffc06b;
+}
+.cmdline button {
+  font-size: 12px;
+  padding: 6px 9px;
+  color: #20354d;
+}
+.cmdline .ic {
+  color: #fff;
+}
+.cmdline .ic:hover {
+  color: #20354d;
+}
+#cmdhint {
+  font-size: 13px;
+}
+#cad-input {
+  min-width: 250px;
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  padding: 7px 10px;
+  background: #f5f8fa;
+  border-color: transparent;
+}
+@media (max-width: 960px) {
+  .cmdline {
+    display: block;
+    padding: 5px 9px;
+  }
+  .cmdline .flow:first-child {
+    padding: 1px 0 5px;
+  }
+  #cad-input {
+    min-width: 0;
+    flex: 1;
+  }
+  .cad-toolbar {
+    min-height: 43px;
+  }
+  .take-floor {
+    flex-wrap: nowrap;
+    overflow: auto;
+  }
+  .take-floor > * {
+    flex-shrink: 0;
+  }
+  .take-floor .grow {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .take-floor button {
+    font-size: 11px;
+  }
+  .take-floor .floor-controls select {
+    max-width: 107px;
+  }
+  .mode-switch button {
+    padding: 4px 6px;
+  }
+  .mode-switch svg {
+    display: none;
+  }
+  .cad-toolbar .icon {
+    width: 14px;
+  }
+  .take-floor .outline {
+    padding-inline: 5px;
+  }
+  .cmdline .clip {
+    white-space: normal;
+  }
+}
