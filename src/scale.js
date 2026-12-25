@@ -97,7 +97,9 @@ function finishScale(s, scale, title, extra = {}) {
     draft = [];
     hitSnap = null;
   });
-  notify('Scale applied to ' + s.code + '. Verify another dimension before takeoff.');
+  if (resumePendingMeasure())
+    notify('Scale applied to ' + s.code + '. Now click points on the drawing to measure.');
+  else notify('Scale applied to ' + s.code + '. Verify another dimension before takeoff.');
 }
 function previewFactor(compute) {
   const form = modal.querySelector('form'),

@@ -612,9 +612,11 @@ aside {
   align-items: center;
   font-size: 12px;
   max-width: 95%;
+  pointer-events: none;
 }
 .toolhint button {
   padding: 4px 7px;
+  pointer-events: auto;
 }
 .toolhint button:hover {
   color: var(--ink);

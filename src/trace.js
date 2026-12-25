@@ -769,10 +769,19 @@ function traceAction(a, v) {
     );
     return;
   }
-  if (!s && a !== 'cadTake') return importDrawing();
-  if (a === 'cadOpen' || a === 'cadTake') {
+  if (a === 'cadTake') {
     resetCAD();
-    traceMode = a === 'cadOpen';
+    traceMode = false;
+    markId = null;
+    drawer = '';
+    draft = [];
+    startMeasuring();
+    return;
+  }
+  if (!s) return importDrawing();
+  if (a === 'cadOpen') {
+    resetCAD();
+    traceMode = true;
     markId = null;
     tool = 'select';
     drawer = '';
