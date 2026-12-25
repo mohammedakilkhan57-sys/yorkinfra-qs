@@ -496,7 +496,7 @@ function takeoff() {
         '</g>'
       : '') +
     overlayLayer(s) +
-    '<g id="traces"></g><g id="cad-preview" pointer-events="none"></g><g id="marks"></g><g id="preview"></g></g></svg>' +
+    '<g id="traces"></g><g id="cad-preview" pointer-events="none"></g><g id="marks"></g>' + engineOverlay(s) + '<g id="preview"></g></g></svg>' +
     overlayBar() +
     (s
       ? '<div class="dock"><div class="floating">' +
@@ -531,14 +531,14 @@ function takeoff() {
     '<div id="hint" class="toolhint hide"></div></div>';
   return (
     traceHeader() +
-    (traceMode ? traceBar() : bar) +
+    (engineMode ? engineBar() : traceMode ? traceBar() : bar) +
     '<div class="workspace ' +
     (drawer ? 'open-' + drawer : '') +
     '">' +
     left +
     stage +
     '<aside class="rightpane">' +
-    (traceMode ? traceInspector() : inspector(g)) +
+    (engineMode ? engineInspector() : traceMode ? traceInspector() : inspector(g)) +
     '</aside></div>' +
     (traceMode ? commandLine() : '') +
     '<div class="status"><span id="guide" class="grow clip"></span><span class="optional" id="coords"></span>' +
