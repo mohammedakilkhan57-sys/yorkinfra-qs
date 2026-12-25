@@ -520,29 +520,35 @@ function assignDetectedFloor(s) {
   else floorSelectDialog(s, det);
 }
 async function autoDetectSheet(s, opts = {}) {
-  if (!s) return;
+  if (!s) return 0;
   assignDetectedFloor(s);
-  if (s.engine?.elements?.length) return;
+  if (s.engine?.elements?.length && !opts.force) return s.engine.elements.length;
   const source = s.original ? 'dxf' : s.pdf ? 'pdf' : 'image';
-  let vectors = s.vectors || [];
-  if (!vectors.length && s.src) {
+  let vectors = s.vectors?.length ? s.vectors : s.original || [];
+  if (!vectors.length && (s.src || s.demo)) {
     try {
       vectors = await rasterCandidates(s);
-    } catch {}
+    } catch (err) {
+      console.error(err);
+      notify('3D engine: could not read the drawing image for auto-trace — ' + err.message);
+    }
   }
   if (!vectors.length && !(s.labels || []).length) {
-    if (!opts.silent) notify('3D engine: no linework found — trace manually, then Detect.');
-    return;
+    notify('3D engine: no linework found to auto-trace — import a DXF/PDF/image plan, or trace manually then Auto-detect.');
+    return 0;
   }
   const elements = Engine3D.detect({ vectors, labels: s.labels || [], w: s.w, h: s.h, source });
-  s.engine = { elements: Engine3D.assignFloor(elements, s.floorKey || 'ground', s.floorHeight || 3), model: [], source, detectedAt: new Date().toISOString() };
+  s.engine = { elements: Engine3D.assignFloor(elements, s.floorKey || 'ground', s.floorHeight || 3), model: s.engine?.model || [], source, detectedAt: new Date().toISOString() };
   save();
   if (sheet() === s && page === 'takeoff') render();
   notify(
-    '3D engine traced ' + elements.length + ' candidate(s) from the 2D ' +
-      (source === 'image' ? 'image (low confidence — verify each)' : source.toUpperCase()) +
-      '. Open 3D Engine to accept/edit, then Generate 3D.',
+    elements.length
+      ? '3D engine traced ' + elements.length + ' candidate(s) from the 2D ' +
+        (source === 'image' ? 'image (low confidence — verify each)' : source.toUpperCase()) +
+        '. Open 3D Engine to accept/edit, then Generate 3D.'
+      : '3D engine: linework found but nothing traced — check the drawing, or add walls/rooms manually in 3D Engine.',
   );
+  return elements.length;
 }
 async function rasterCandidates(s) {
   const img = new Image();
@@ -735,9 +741,7 @@ function engineAction(key) {
   const step = Math.max(4, Math.min(s.w, s.h) * 0.01);
   switch (a) {
     case 'engine:detect':
-      eng.elements = [];
-      autoDetectSheet(s);
-      break;
+      return autoDetectSheet(s, { force: true });
     case 'engine:sel':
       engineSel = v;
       drawer = matchMedia('(max-width:960px)').matches ? 'right' : drawer;
@@ -817,8 +821,7 @@ function engineAction(key) {
       engineToBOQ(s);
       break;
     case 'engine:generate':
-      generate3D(s);
-      break;
+      return generate3D(s);
   }
 }
 function engineToBOQ(s) {
@@ -860,9 +863,15 @@ function engineToBOQ(s) {
   });
   notify('Accepted traced elements added to BOQ under ' + floorLabel + '. Set rates in the Workbook (floor filter = per-floor total, All floors = grand total).');
 }
-function generate3D(s) {
-  const eng = engineOf(s);
-  if (!eng.elements.length) return notify('Auto-detect / trace the 2D drawing first.');
+async function generate3D(s) {
+  let eng = engineOf(s);
+  if (!eng.elements.length) {
+    notify('Auto-tracing the 2D drawing first…');
+    await autoDetectSheet(s);
+    eng = engineOf(s); // autoDetectSheet replaces s.engine
+  }
+  if (!eng.elements.length)
+    return notify('Nothing traced yet — Auto-detect found no walls/rooms. Add them manually in 3D Engine, then Generate 3D.');
   const accepted = eng.elements.filter((x) => x.status === 'accepted');
   const use = accepted.length ? accepted : eng.elements.filter((x) => x.status === 'pending');
   if (!use.length) return notify('No elements to generate from — accept some traced elements.');
