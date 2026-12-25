@@ -333,6 +333,7 @@ function renderHeader() {
       .map(([key, i, l]) => btn('nav:' + key, i, l, key === page ? 'active' : ''))
       .join('') +
     '</nav>' +
+    unitPicker() +
     '<div class="flow" id="saveState"></div>' +
     ico('help', 'circle-help', 'Help and shortcuts') +
     btn('export', 'download', 'Export', 'accent');

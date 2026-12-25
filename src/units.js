@@ -6,11 +6,12 @@ const U = (() => {
     ['ft', 'Feet (ft)'],
     ['in', 'Inches (in)'],
     ['mm', 'Millimetres (mm)'],
+    ['cm', 'Centimetres (cm)'],
     ['arch', 'Feet & inches (′-″)'],
   ];
-  const metres = { m: 1, ft: 0.3048, in: 0.0254, mm: 0.001, arch: 0.3048 };
+  const metres = { m: 1, ft: 0.3048, in: 0.0254, mm: 0.001, cm: 0.01, arch: 0.3048 };
   const dimension = (unit) => {
-    const match = /^(mm|ft|in|m)([²³]?)(·month)?$/.exec(unit);
+    const match = /^(mm|cm|ft|in|m)([²³]?)(·month)?$/.exec(unit);
     if (!match) return null;
     const [, base, power, rental = ''] = match;
     return { base, power, n: power === '²' ? 2 : power === '³' ? 3 : 1, rental };
@@ -50,7 +51,7 @@ const U = (() => {
         ? sign * (+m[1] * 12 + inches) * 0.0254
         : NaN;
     }
-    const suf = /(mm|m|")$/.exec(t)?.[1];
+    const suf = /(mm|cm|m|")$/.exec(t)?.[1];
     if (suf) t = t.slice(0, -suf.length).trim();
     return sign * fraction(t) * metres[suf === '"' ? 'in' : suf || key];
   }
