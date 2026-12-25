@@ -55,8 +55,8 @@ const Engine3D = (() => {
     const { vectors = [], labels = [], w = 1000, h = 1000, source = 'pdf' } = input;
     const diag = Math.hypot(w, h) || 1;
     const baseConf = source === 'dxf' ? 0.9 : source === 'pdf' ? 0.75 : source === 'image' ? 0.45 : 0.65;
-    const elements = [];
-    const minSeg = Math.max(10, diag * 0.018);
+    let elements = [];
+    const minSeg = Math.max(14, diag * 0.024);
 
     // Closed outlines -> rooms (large) / openings (small rectangles) / slab (huge)
     for (const v of vectors) {
@@ -80,8 +80,15 @@ const Engine3D = (() => {
     }
 
     // Wall segments: pair parallel close lines (two faces of one wall) first.
-    const segs = segmentsOf(vectors)
-      .filter((s) => !s.closed && dist(s.a, s.b) >= minSeg) // closed outlines already rooms/slab
+    // Merge collinear fragments first (PDF linework splits walls), then filter.
+    const rawSegs = mergeWalls(
+      segmentsOf(vectors)
+        .filter((s) => !s.closed && dist(s.a, s.b) >= 4)
+        .map((s) => ({ kind: 'wall', status: 'pending', confidence: 0, p: [s.a, s.b] })),
+      diag,
+    ).map((x) => ({ a: x.p[0], b: x.p[1], closed: false }));
+    const segs = rawSegs
+      .filter((s) => dist(s.a, s.b) >= minSeg) // closed outlines already rooms/slab
       .sort((x, y) => dist(y.a, y.b) - dist(x.a, x.b))
       .slice(0, 1200);
     const used = new Set();
@@ -109,7 +116,7 @@ const Engine3D = (() => {
       for (let j = i + 1; j < segs.length; j++) {
         if (used.has(j) || !parallel(s, segs[j])) continue;
         const d = perpDist(s, segs[j].a);
-        if (d < 3 || d > diag * 0.035) continue;
+        if (d < 3 || d > diag * 0.02) continue;
         const t0 = proj(s, segs[j].a),
           t1 = proj(s, segs[j].b);
         const overlap = Math.min(1, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1));
@@ -129,7 +136,7 @@ const Engine3D = (() => {
           ...el('wall', 'Wall', [a, b], Math.min(0.97, baseConf + 0.05), source),
           thicknessPx: partnerDist,
         });
-      } else if (dist(s.a, s.b) >= diag * 0.045) {
+      } else if (dist(s.a, s.b) >= diag * 0.06) {
         elements.push(el('wall', 'Wall?', [s.a, s.b], baseConf - 0.2, source));
       }
       if (elements.length >= 320) break;
@@ -175,6 +182,9 @@ const Engine3D = (() => {
       kept.push(x);
       if (kept.length >= 300) break;
     }
+    const cleaned = cleanup(kept, diag);
+    kept.length = 0;
+    kept.push(...cleaned);
     const counts = {};
     for (const x of kept) {
       counts[x.kind] = (counts[x.kind] || 0) + 1;
@@ -182,6 +192,56 @@ const Engine3D = (() => {
         x.name = x.name.replace('?', '') + ' ' + counts[x.kind] + (x.confidence < 0.6 ? ' ?' : '');
     }
     return kept;
+  }
+
+  // Merge collinear/overlapping wall fragments (PDF/DXF linework splits one
+  // wall into many segments) and drop tiny/text/dimension fragments.
+  function mergeWalls(walls, diag) {
+    const ang = (x) => Math.atan2(x.p[1][1] - x.p[0][1], x.p[1][0] - x.p[0][0]);
+    const out = walls.map((x) => ({ ...x, p: x.p.map((v) => [...v]) }));
+    let merged = true;
+    while (merged) {
+      merged = false;
+      outer: for (let i = 0; i < out.length; i++) {
+        for (let j = i + 1; j < out.length; j++) {
+          const a = out[i], b = out[j];
+          let da = Math.abs(ang(a) - ang(b)) % Math.PI;
+          if (da > Math.PI / 2) da = Math.PI - da;
+          if (da > 0.04) continue;
+          const ux = Math.cos(ang(a)), uy = Math.sin(ang(a));
+          const perp = (pt) => Math.abs(-(pt[0] - a.p[0][0]) * uy + (pt[1] - a.p[0][1]) * ux);
+          if (Math.max(perp(b.p[0]), perp(b.p[1])) > Math.max(6, diag * 0.008)) continue;
+          const proj = (pt) => (pt[0] - a.p[0][0]) * ux + (pt[1] - a.p[0][1]) * uy;
+          const ia = [0, proj(a.p[1])], ib = [proj(b.p[0]), proj(b.p[1])];
+          const lo = Math.min(...ia, ...ib), hi = Math.max(...ia, ...ib);
+          const gap = Math.max(Math.min(...ia), Math.min(...ib)) - Math.min(Math.max(...ia), Math.max(...ib));
+          if (gap > diag * 0.015) continue; // real opening gap: keep separate
+          const off = (pt) => -(pt[0] - a.p[0][0]) * uy + (pt[1] - a.p[0][1]) * ux;
+          const o = (off(a.p[0]) + off(a.p[1]) + off(b.p[0]) + off(b.p[1])) / 4;
+          const at = (t) => [a.p[0][0] + ux * t - uy * o, a.p[0][1] + uy * t + ux * o];
+          a.p = [at(lo), at(hi)];
+          a.thicknessPx = Math.max(a.thicknessPx || 0, b.thicknessPx || 0) || undefined;
+          a.confidence = Math.max(a.confidence, b.confidence);
+          a.status = a.status === 'accepted' && b.status === 'accepted' ? 'accepted' : 'pending';
+          a.verified = a.status === 'accepted';
+          out.splice(j, 1);
+          merged = true;
+          break outer;
+        }
+      }
+    }
+    return out;
+  }
+  function cleanup(elements, diag) {
+    const keep = (x) => x.status === 'accepted' || x.source === 'manual';
+    let walls = (elements || []).filter((x) => x.kind === 'wall' && x.p.length >= 2);
+    walls = walls.filter((x) => keep(x) || lengthPx(x) >= diag * 0.028);
+    walls = mergeWalls(walls, diag)
+      .sort((a, b) => lengthPx(b) - lengthPx(a))
+      .slice(0, 64);
+    const rest = (elements || []).filter((x) => x.kind !== 'wall');
+    const rooms = rest.filter((x) => x.kind !== 'room' || keep(x) || lengthPx(x) >= diag * 0.05);
+    return [...walls, ...rooms.filter((x) => x.kind !== 'wall')];
   }
   function el(kind, name, p, confidence, source) {
     return {
@@ -431,12 +491,13 @@ const Engine3D = (() => {
     }), { walls: 0, wallLength: 0, wallVolume: 0, floorArea: 0, openings: 0 });
     return { floors, total };
   }
-  return { detect, quantities, summary, lengthPx, polygonArea, bbox, centroid, moveElement, resizeElement, rotateElement, generateModel, modify, modelQty, tagOf, FLOORS, floorByKey, floorElevation, detectFloor, assignFloor, boqByFloor };
+  return { detect, cleanup, mergeWalls, quantities, summary, lengthPx, polygonArea, bbox, centroid, moveElement, resizeElement, rotateElement, generateModel, modify, modelQty, tagOf, FLOORS, floorByKey, floorElevation, detectFloor, assignFloor, boqByFloor };
 })();
 if (typeof module !== 'undefined') module.exports = Engine3D;
 
 // ============================ Browser UI ============================
 let engineMode = false,
+  engineLabels = false,
   engineSel = null,
   modelSel = null,
   modelView = { yaw: -0.7, pitch: 0.9, zoom: 1 };
@@ -522,7 +583,12 @@ function assignDetectedFloor(s) {
 async function autoDetectSheet(s, opts = {}) {
   if (!s) return 0;
   assignDetectedFloor(s);
-  if (s.engine?.elements?.length && !opts.force) return s.engine.elements.length;
+  if (s.engine?.elements?.length && !opts.force) {
+    const before = s.engine.elements.length;
+    s.engine.elements = Engine3D.cleanup(s.engine.elements, Math.hypot(s.w, s.h));
+    if (s.engine.elements.length !== before) { save(); if (sheet() === s && page === 'takeoff') render(); }
+    return s.engine.elements.length;
+  }
   const source = s.original ? 'dxf' : s.pdf ? 'pdf' : 'image';
   let vectors = s.vectors?.length ? s.vectors : s.original || [];
   if (!vectors.length && (s.src || s.demo)) {
@@ -583,12 +649,12 @@ function engineOverlay(s) {
           dash = x.status === 'accepted' ? '' : ' stroke-dasharray="' + 7 / scalePx + ' ' + 5 / scalePx + '"';
         let shape = '';
         if (x.p.length >= 3)
-          shape = '<polygon points="' + x.p.map((p) => p.join(',')).join(' ') + '" fill="' + c + '" fill-opacity="' + (sel ? 0.3 : 0.13) + '" stroke="' + c + '" stroke-width="' + (sel ? 3.4 : 2) / scalePx + '"' + dash + '/>';
+          shape = '<polygon points="' + x.p.map((p) => p.join(',')).join(' ') + '" fill="' + c + '" fill-opacity="' + (sel ? 0.22 : 0.07) + '" stroke="' + c + '" stroke-width="' + (sel ? 3.4 : 2) / scalePx + '"' + dash + '/>';
         else if (x.p.length === 2)
           shape =
             '<line x1="' + x.p[0][0] + '" y1="' + x.p[0][1] + '" x2="' + x.p[1][0] + '" y2="' + x.p[1][1] +
-            '" stroke="' + c + '" stroke-width="' + Math.max((x.thicknessPx || 8), (sel ? 5 : 3.5) / scalePx) +
-            '" stroke-opacity="0.55" stroke-linecap="round"' + dash + '/>' +
+            '" stroke="' + c + '" stroke-width="' + Math.min(x.thicknessPx || 0, 8 / scalePx) +
+            '" stroke-opacity="0.3" stroke-linecap="round"' + dash + '/>' +
             '<line x1="' + x.p[0][0] + '" y1="' + x.p[0][1] + '" x2="' + x.p[1][0] + '" y2="' + x.p[1][1] +
             '" stroke="' + c + '" stroke-width="' + (sel ? 2.6 : 1.6) / scalePx + '"/>';
         else
@@ -598,8 +664,11 @@ function engineOverlay(s) {
           ? x.p.map((p, i) => '<circle data-engine-handle="' + i + '" cx="' + p[0] + '" cy="' + p[1] + '" r="' + 6 / scalePx + '" fill="white" stroke="' + c + '" stroke-width="' + 2.4 / scalePx + '" style="cursor:move"/>').join('')
           : '';
         return (
-          '<g data-engine="' + x.id + '" style="cursor:move">' + shape +
-          labelSvg(ctr[0], ctr[1] - 14 / scalePx, x.name + ' ' + Math.round(x.confidence * 100) + '%', c) +
+          '<g data-engine="' + x.id + '" style="cursor:move"><title>' + e(x.name) + ' ' +
+          Math.round(x.confidence * 100) + '%</title>' + shape +
+          (sel || engineLabels
+            ? labelSvg(ctr[0], ctr[1] - 14 / scalePx, x.name + ' ' + Math.round(x.confidence * 100) + '%', c)
+            : '') +
           handles + '</g>'
         );
       })
@@ -617,6 +686,7 @@ function engineBar() {
     btn('engine:addWall', 'plus', 'Wall', 'tiny') +
     btn('engine:addRoom', 'plus', 'Room', 'tiny') +
     btn('engine:addOpening', 'plus', 'Opening', 'tiny') +
+    btn('engine:labels', 'tag', engineLabels ? 'Labels on' : 'Labels off', 'outline tiny') +
     '<div class="grow"></div>' +
     (sum
       ? '<span class="tiny muted">' + sum.walls + ' walls · ' + sum.rooms + ' rooms · ' + sum.openings +
@@ -698,7 +768,7 @@ function engineInspector() {
       ? 'detected ' + e(s.floorDetect.label) + ' ' + Math.round(s.floorDetect.confidence * 100) + '% (' + e(s.floorDetect.source) + ')'
       : 'not detected') +
     ' · 3D level ' + Engine3D.floorElevation(s.floorKey, s.floorHeight).toFixed(1) + ' m</span></div>' +
-    '<div class="flow"><label class="grow">Assign floor<select data-engine-floor>' +
+    '<div class="engine-floor"><label>Assign floor<select data-engine-floor>' +
     Engine3D.FLOORS.map((f) => '<option value="' + f.key + '"' +
       ((s.floorKey || 'ground') === f.key ? ' selected' : '') + '>' + f.label + '</option>').join('') +
     '</select></label>' +
@@ -742,6 +812,10 @@ function engineAction(key) {
   switch (a) {
     case 'engine:detect':
       return autoDetectSheet(s, { force: true });
+    case 'engine:labels':
+      engineLabels = !engineLabels;
+      render();
+      break;
     case 'engine:sel':
       engineSel = v;
       drawer = matchMedia('(max-width:960px)').matches ? 'right' : drawer;
@@ -864,7 +938,9 @@ function engineToBOQ(s) {
   notify('Accepted traced elements added to BOQ under ' + floorLabel + '. Set rates in the Workbook (floor filter = per-floor total, All floors = grand total).');
 }
 async function generate3D(s) {
+  try {
   let eng = engineOf(s);
+  if (eng.elements.length) eng.elements = Engine3D.cleanup(eng.elements, Math.hypot(s.w, s.h));
   if (!eng.elements.length) {
     notify('Auto-tracing the 2D drawing first…');
     await autoDetectSheet(s);
@@ -881,6 +957,11 @@ async function generate3D(s) {
     modelSel = eng.model.find((m) => m.kind === 'wall')?.id || eng.model[0]?.id;
   });
   show3DEditor(s, !accepted.length, !scale);
+  requestAnimationFrame(() => { if (modal.open) render3DEditor(s); });
+  } catch (err) {
+    console.error(err);
+    notify('Generate 3D failed: ' + err.message);
+  }
 }
 // ---- Revit-style 3D Modify editor (isometric canvas, no extra dependency) ----
 function show3DEditor(s, usedPending, unscaled) {

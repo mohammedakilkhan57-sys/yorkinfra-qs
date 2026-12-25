@@ -127,3 +127,27 @@ test('floor assignment stacks 3D elevation and BOQ groups per floor + total', ()
   assert.ok(Math.abs(boq.total.wallVolume - 2 * boq.floors[0].wallVolume) < 1e-9);
   assert.strictEqual(boq.total.openings, 4);
 });
+
+test('auto-trace clutter: collinear fragments merge, tiny lines filtered', () => {
+  const vectors = [];
+  // One long wall split into 40 collinear fragments (paired faces)
+  for (let i = 0; i < 40; i++) {
+    vectors.push({ closed: false, p: [[100 + i * 12, 100], [112 + i * 12, 100]] });
+    vectors.push({ closed: false, p: [[100 + i * 12, 112], [112 + i * 12, 112]] });
+  }
+  // Text/dimension scribbles: many tiny segments
+  for (let i = 0; i < 80; i++)
+    vectors.push({ closed: false, p: [[150 + (i % 10) * 30, 200 + Math.floor(i / 10) * 20], [158 + (i % 10) * 30, 204 + Math.floor(i / 10) * 20]] });
+  const els = Engine3D.detect({ vectors, labels: [], w: 800, h: 650, source: 'pdf' });
+  const walls = els.filter((x) => x.kind === 'wall');
+  assert.ok(walls.length <= 4, 'walls merged/filtered, got ' + walls.length);
+  assert.ok(walls.some((x) => Engine3D.lengthPx(x) > 400), 'long merged wall kept');
+  // Cleanup also fixes an already-saved cluttered trace (126 walls -> few)
+  const saved = Array.from({ length: 126 }, (_, i) => ({
+    id: 'w' + i, kind: 'wall', name: 'Wall ' + i, status: 'pending', source: 'pdf',
+    confidence: 0.7, height: 3, thickness: 0.23,
+    p: [[100 + (i % 42) * 11, 100], [111 + (i % 42) * 11, 100]],
+  }));
+  const cleaned = Engine3D.cleanup(saved, Math.hypot(800, 650));
+  assert.ok(cleaned.filter((x) => x.kind === 'wall').length <= 3, 'saved clutter cleaned');
+});
