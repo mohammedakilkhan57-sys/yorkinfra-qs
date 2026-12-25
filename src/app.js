@@ -387,7 +387,8 @@ async function action(key) {
   if (a === 'qBillExport') return exportFile('xlsx');
   if (a.startsWith('q')) return calculatorAction(a, v);
   if (a.startsWith('cad')) return traceAction(a, v);
-  if (a === 'engineOpen' || a.startsWith('engine:')) return engineAction(key);
+  // key is 'engine:generate' etc.; split(':') above makes a === 'engine'.
+  if (a === 'engineOpen' || a === 'engine') return engineAction(key);
   switch (a) {
     case 'close':
       modal.close();
