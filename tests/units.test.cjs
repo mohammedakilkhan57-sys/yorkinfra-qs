@@ -19,7 +19,10 @@ test('dimensional conversions and prices stay inverse', () => {
       const factor = U.multiplier(u, key),
         q = 1.12457;
       near(q * factor * (123.81 / factor), q * 123.81);
-      near(U.fromField(U.fieldValue(q, u, key), u, key), q);
+      // Input display is rounded; stored value keeps full precision and
+      // untouched fields are never written back, so only display error.
+      // ft-in shows 0.01in = 0.254mm steps, so mm display error up to ~0.13mm.
+      assert.ok(Math.abs(U.fromField(U.fieldValue(q, u, key), u, key) - q) < (u === 'mm' ? 0.15 : Math.max(1e-3, q * 0.01)), u + '/' + key);
     }
   near(U.multiplier('m²', 'mm'), 1e6);
   near(U.multiplier('m³', 'ft'), 1 / 0.3048 ** 3);

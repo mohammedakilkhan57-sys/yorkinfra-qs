@@ -56,11 +56,16 @@ const U = (() => {
     return sign * fraction(t) * metres[suf === '"' ? 'in' : suf || key];
   }
   const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(13)) : '');
-  // Display-only rounding (inputs keep full precision via number/fieldValue
-  // so quantities never drift): 857.8505 -> "857.85", 0.7546 -> "0.755".
+  // Display rounding for text and input fields: 857.8505 -> "857.85",
+  // 0.7546 -> "0.7546". Stored/internal values keep full precision;
+  // fieldValue only formats what the user sees (untouched fields are
+  // never written back, and takeoff compares against showInput(initial)
+  // to preserve the exact stored dimension).
   function rounded(x, d) {
     if (!Number.isFinite(x)) return '';
-    const places = d ?? (Math.abs(x) >= 100 ? 2 : Math.abs(x) >= 1 ? 3 : 4);
+    const a = Math.abs(x);
+    // Extra places for tiny values (e.g. mm shown in m: 0.001125, not 0.0011).
+    const places = d ?? (a >= 100 ? 2 : a >= 1 ? 3 : a >= 0.01 ? 4 : a >= 0.0001 ? 6 : 8);
     return String(+x.toFixed(places));
   }
   function architectural(ft, d = 4) {
@@ -72,7 +77,7 @@ const U = (() => {
   function fieldValue(v, unit, key) {
     if (v === '' || v == null) return '';
     const n = +v * multiplier(unit, key);
-    return key === 'arch' && dimension(unit)?.n === 1 ? architectural(n, 11) : number(n);
+    return key === 'arch' && dimension(unit)?.n === 1 ? architectural(n, 2) : rounded(n);
   }
   function fromField(v, unit, key) {
     const d = dimension(unit);
