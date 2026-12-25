@@ -759,9 +759,9 @@ function engineInspector() {
       '<div class="data">Quantity<b>' + (scale ? e(quantityText(q.qty, q.unit)) : 'calibrate scale') + '</b></div>' +
       '<label>Name<input data-engine-field="name" value="' + e(sel.name) + '"></label>' +
       '<div class="flow">' +
-      '<label>Height<input data-engine-field="height" type="number" step="any" min="0" value="' + sel.height + '"></label>' +
-      '<label>Thickness m<input data-engine-field="thickness" type="number" step="any" min="0" value="' + sel.thickness + '"></label>' +
-      (sel.kind === 'opening' ? '<label>Width m<input data-engine-field="width" type="number" step="any" min="0" value="' + sel.width + '"></label>' : '') +
+      '<label>Height<input data-engine-field="height" type="number" step="any" min="0" value="' + U.rounded(sel.height, 3) + '"></label>' +
+      '<label>Thickness m<input data-engine-field="thickness" type="number" step="any" min="0" value="' + U.rounded(sel.thickness, 4) + '"></label>' +
+      (sel.kind === 'opening' ? '<label>Width m<input data-engine-field="width" type="number" step="any" min="0" value="' + U.rounded(sel.width, 3) + '"></label>' : '') +
       '</div><div class="flow">' +
       btn('engine:nudge:-1,0', 'move', '←', 'tiny') + btn('engine:nudge:1,0', 'move', '→', 'tiny') +
       btn('engine:nudge:0,-1', 'move', '↑', 'tiny') + btn('engine:nudge:0,1', 'move', '↓', 'tiny') +
@@ -775,18 +775,25 @@ function engineInspector() {
       btn('engine:delete:' + sel.id, 'trash-2', 'Delete', 'danger tiny') +
       '</div></div>';
   }
+  // Inline layout: this panel must not overlap even if engine3d.css is
+  // stale/missing in the browser cache (live retest failure).
   const floorEdit =
-    '<div class="pad"><div class="flow engine-floor-head"><b class="grow">Floor</b><span class="tiny muted">' +
+    '<div class="pad"><div class="flow engine-floor-head" style="display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline">' +
+    '<b style="flex:1 1 auto;min-width:0">Floor</b><span class="tiny muted" style="overflow-wrap:anywhere;text-align:right">' +
     (s.floorDetect?.key
       ? 'detected ' + e(s.floorDetect.label) + ' ' + Math.round(s.floorDetect.confidence * 100) + '% (' + e(s.floorDetect.source) + ')'
       : 'not detected') +
     ' · 3D level ' + Engine3D.floorElevation(s.floorKey, s.floorHeight).toFixed(1) + ' m</span></div>' +
-    '<div class="engine-floor"><label>Assign floor<select data-engine-floor>' +
+    '<div class="engine-floor" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,104px);gap:8px;align-items:end;min-width:0">' +
+    '<label style="display:block;min-width:0;overflow:hidden">Assign floor' +
+    '<select data-engine-floor style="display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box">' +
     Engine3D.FLOORS.map((f) => '<option value="' + f.key + '"' +
       ((s.floorKey || 'ground') === f.key ? ' selected' : '') + '>' + f.label + '</option>').join('') +
     '</select></label>' +
-    '<label>Floor height m<input data-engine-floor-height type="number" step="any" min="0.5" value="' +
-    (s.floorHeight || 3) + '"></label></div>' +
+    '<label style="display:block;min-width:0;overflow:hidden">Floor height m' +
+    '<input data-engine-floor-height type="number" step="any" min="0.5" ' +
+    'style="display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box" value="' +
+    U.rounded(s.floorHeight || 3, 3) + '"></label></div>' +
     '<p class="tiny muted">Changing floor restacks the 3D model and moves this sheet\u2019s engine BOQ groups.</p></div>';
   const perFloor = Engine3D.boqByFloor(project.sheets.map((sh) => ({
     floorKey: sh.floorKey, floorHeight: sh.floorHeight, scale: effScale(sh),
@@ -986,15 +993,35 @@ async function generate3D(s) {
 // ---- Revit-style 3D Modify editor (isometric canvas, no extra dependency) ----
 function show3DEditor(s, usedPending, unscaled) {
   modal.classList.add('model-dialog');
-  modal.addEventListener('close', () => modal.classList.remove('model-dialog'), { once: true });
+  // Inline sizing: do not depend on engine3d.css being the fresh copy —
+  // a cached stylesheet left the panel full-width with h-scroll live.
+  modal.style = modal.style || {};
+  modal.style.width = 'min(1180px,96vw)';
+  modal.style.maxWidth = '96vw';
+  modal.style.maxHeight = '94dvh';
+  modal.style.overflow = 'hidden';
+  modal.style.boxSizing = 'border-box';
+  modal.addEventListener('close', () => {
+    modal.classList.remove('model-dialog');
+    if (modal.removeAttribute) modal.removeAttribute('style');
+  }, { once: true });
   dialog(
     '3D model from 2D · Modify',
-    '<div class="model-grid"><div id="engine3dView"></div><div class="stack" id="engine3dPanel"></div></div>' +
+    '<div class="model-grid" style="display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr);gap:16px;align-items:start;min-width:0">' +
+      '<div id="engine3dView" style="position:relative;min-width:0;height:clamp(340px,62dvh,620px);background:#eef3f7;border:1px solid #d5dee6;border-radius:10px;overflow:hidden"></div>' +
+      '<div class="stack" id="engine3dPanel" style="min-width:0;max-height:clamp(340px,62dvh,620px);overflow-y:auto;overflow-x:hidden"></div></div>' +
       '<p class="tiny muted">' +
       (usedPending ? 'Generated from pending candidates — accept/verify in the overlay. ' : '') +
       (unscaled ? 'Sheet uncalibrated: model uses an assumed scale — calibrate and regenerate. ' : '') +
       'Drag background to orbit, scroll to zoom, click an element to edit, drag a selected element to move it. Estimate only — QS sign-off required.</p>',
   );
+  const content = modal.querySelector('.content');
+  if (content) {
+    content.style.overflowX = 'hidden';
+    content.style.overflowY = 'auto';
+    content.style.maxHeight = 'calc(94dvh - 58px)';
+    content.style.boxSizing = 'border-box';
+  }
   render3DEditor(s);
 }
 function render3DEditor(s) {
@@ -1011,7 +1038,7 @@ function render3DEditor(s) {
     dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
   host.innerHTML =
     '<canvas id="engine3dCanvas" width="' + Math.round(cw * dpr) + '" height="' + Math.round(ch * dpr) +
-    '" style="touch-action:none;cursor:grab" aria-label="3D model view"></canvas>';
+    '" style="position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none;cursor:grab" aria-label="3D model view"></canvas>';
   draw3D(s);
   const qtyUnit = sel ? (sel.kind === 'wall' ? 'm³' : sel.kind === 'door' || sel.kind === 'window' ? 'No.' : 'm²') : '';
   panel.innerHTML =

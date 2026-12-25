@@ -59,7 +59,7 @@ const convertedLabel = (f) =>
 function calcDisplay(f, v) {
   if (v === '') return '';
   const u = fieldUnit(f);
-  return u.startsWith('kg/') ? asRate(v, u.slice(3)) : u ? showInput(v, u) : String(v);
+  return u.startsWith('kg/') ? asRate(v, u.slice(3)) : u ? showInput(v, u) : U.rounded(+v, 4) || String(v);
 }
 function calcSource(f, v) {
   if (v === '') return '';

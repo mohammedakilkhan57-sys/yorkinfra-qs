@@ -83,9 +83,17 @@ test('unit conversion display decimals are rounded, inputs stay precise', () => 
   assert.strictEqual(U.rounded(11.5921), '11.592');
   assert.strictEqual(U.rounded(0.75464), '0.7546');
   assert.strictEqual(U.rounded(184.123456, 4), '184.1235');
-  // Field values still round-trip exactly (no quantity drift).
+  // Input fields show rounded values on unit switch (live retest:
+  // raw decimals like 0.754593175853... were shown); the stored value
+  // keeps full precision separately and untouched fields never write back.
+  assert.strictEqual(U.fieldValue(0.23, 'm', 'ft'), '0.7546');
+  assert.strictEqual(U.fieldValue(3.2004, 'm', 'mm'), '3200.4');
+  assert.strictEqual(U.fieldValue(11.5921, 'm³', 'ft'), '409.37');
+  assert.strictEqual(U.fieldValue(3.2131, 'm', 'arch'), '10\u2032-6.5\u2033');
+  for (const key of ['m', 'ft', 'in', 'mm', 'cm', 'arch'])
+    assert.ok(!/\.\d{7,}/.test(U.fieldValue(1.12457, 'm', key)), key + ' raw decimals');
   const q = 1.12457;
-  assert.ok(Math.abs(U.fromField(U.fieldValue(q, 'm', 'ft'), 'm', 'ft') - q) < 1e-9);
+  assert.ok(Math.abs(U.fromField(U.fieldValue(q, 'm', 'ft'), 'm', 'ft') - q) < 1e-3);
   const display = fs.readFileSync(path.join(root, 'src/display.js'), 'utf8');
   assert.match(display, /Math\.abs\(n\) >= 100 \? 2 : Math\.abs\(n\) >= 1 \? 3 : 4/);
 });
@@ -113,4 +121,29 @@ test('raster wall length is centreline: 16.54 m outer reads ~16.32 m', () => {
   const model = Engine3D.generateModel([{ ...wall, status: 'accepted', name: 'Wall 1' }], 0.02);
   const m = model.find((x) => x.kind === 'wall');
   assert.ok(Math.abs(m.length - 16.32) < 0.03, 'model length ' + m.length);
+});
+
+test('live cache/layout: cache-busted assets, inline critical + dialog/floor layout', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  // Every local css/js carries a version query so a stale cached
+  // engine3d.css/engine3d.js can never pair with fresh markup.
+  const refs = [...html.matchAll(/(?:href|src)="((?:src|vendor)\/[^"]+)"/g)].map((m) => m[1]);
+  assert.ok(refs.length >= 20, 'asset refs ' + refs.length);
+  for (const r of refs) assert.match(r, /\?v=[\w-]+$/, 'unversioned asset ' + r);
+  assert.ok(refs.some((r) => r.startsWith('src/engine3d.css?v=')), 'engine3d.css versioned');
+  assert.ok(refs.some((r) => r.startsWith('src/engine3d.js?v=')), 'engine3d.js versioned');
+  // Inline critical style in the document itself.
+  assert.match(html, /id="yqs-critical"/);
+  assert.match(html, /#engine3dView\{[^}]*height:clamp/);
+  assert.match(html, /\.engine-floor\{[^}]*minmax\(0,1fr\) minmax\(0,104px\)/);
+  // Dialog + floor markup carry inline layout (selector/cache-proof).
+  const js = fs.readFileSync(path.join(root, 'src/engine3d.js'), 'utf8');
+  assert.match(js, /modal\.style\.width = 'min\(1180px,96vw\)'/);
+  assert.match(js, /class="model-grid" style="display:grid;grid-template-columns:minmax\(0,1\.7fr\) minmax\(260px,1fr\)/);
+  assert.match(js, /id="engine3dView" style="position:relative;min-width:0;height:clamp/);
+  assert.match(js, /id="engine3dPanel" style="min-width:0;[^"]*overflow-x:hidden/);
+  assert.match(js, /position:absolute;inset:0;display:block;width:100%;height:100%/);
+  assert.match(js, /class="engine-floor" style="display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,104px\)/);
+  assert.match(js, /data-engine-floor style="display:block;width:100%/);
+  assert.match(js, /content\.style\.overflowX = 'hidden'/);
 });

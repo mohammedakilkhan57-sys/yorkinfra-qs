@@ -1,6 +1,6 @@
 // Pack the source tree as a portable HTML file without a server or CDNs.
 const fs = require('node:fs');
-const read = (file) => fs.readFileSync(file, 'utf8');
+const read = (file) => fs.readFileSync(String(file).split('?')[0], 'utf8'); // strip ?v= cache-bust
 const js = (name) => read(name).replace(/<\/script/gi, '<\\/script');
 const loads = read('index.html')
   .replace(
