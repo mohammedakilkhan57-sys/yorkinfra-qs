@@ -88,6 +88,9 @@ confidence percentage and starts **pending** — accept, reject, drag to move,
 drag white handles to reshape, or resize/rotate/nudge/delete/copy it, and
 edit name, height, thickness and opening width. Areas, wall lengths and
 volumes calculate automatically once the sheet scale is calibrated.
+Raster-traced wall lengths are centreline lengths (one wall thickness
+deducted for the two corner junctions, since ink runs span outer corner to
+outer corner); paired-face vector walls already sit on the centreline.
 
 **Floor detection:** on import the engine reads the filename, sheet title
 and sheet text for Ground / First / Second / Basement / Roof (including

@@ -4,12 +4,16 @@ const unitFactor = (u) => U.multiplier(u, displayUnit());
 const showInput = (v, u = 'm') => U.fieldValue(v, u, displayUnit());
 const readInput = (v, u = 'm') => U.fromField(v, u, displayUnit());
 const readLength = (v) => U.parse(v, displayUnit());
-const asRate = (v, u) => (v === '' ? '' : U.number(+v / unitFactor(u)));
+const asRate = (v, u) => (v === '' ? '' : U.rounded(+v / unitFactor(u), 4));
 const baseRate = (v, u) => (v === '' ? '' : String(+v * unitFactor(u)));
 function quantityText(v, u = 'm', d = 4, withUnit = true) {
   const n = v * unitFactor(u);
-  if (displayUnit() === 'arch' && U.dimension(u)?.n === 1) return U.architectural(n, Math.max(4, d));
-  const precision = n === 0 ? d : Math.min(14, Math.max(d, 3 - Math.floor(Math.log10(Math.abs(n)))));
+  // Rounded display: 2dp at 100+, 3dp at 1+, 4dp below 1 (scale-check
+  // callers passing d>4 keep their extra precision). Stored values unchanged.
+  if (displayUnit() === 'arch' && U.dimension(u)?.n === 1)
+    return U.architectural(n, d > 4 ? d : 2);
+  const magnitude = Math.abs(n) >= 100 ? 2 : Math.abs(n) >= 1 ? 3 : 4;
+  const precision = d > 4 ? d : Math.min(d, magnitude);
   return fmt(n, precision) + (withUnit ? ' ' + unitName(u) : '');
 }
 function unitPicker() {

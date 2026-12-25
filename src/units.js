@@ -56,6 +56,13 @@ const U = (() => {
     return sign * fraction(t) * metres[suf === '"' ? 'in' : suf || key];
   }
   const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(13)) : '');
+  // Display-only rounding (inputs keep full precision via number/fieldValue
+  // so quantities never drift): 857.8505 -> "857.85", 0.7546 -> "0.755".
+  function rounded(x, d) {
+    if (!Number.isFinite(x)) return '';
+    const places = d ?? (Math.abs(x) >= 100 ? 2 : Math.abs(x) >= 1 ? 3 : 4);
+    return String(+x.toFixed(places));
+  }
   function architectural(ft, d = 4) {
     const all = +(Math.abs(ft) * 12).toFixed(d);
     const feet = Math.floor(all / 12),
@@ -109,6 +116,7 @@ const U = (() => {
     label,
     parse,
     number,
+    rounded,
     architectural,
     fieldValue,
     fromField,
