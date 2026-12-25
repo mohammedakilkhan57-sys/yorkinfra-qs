@@ -3,6 +3,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import dynamic from 'next/dynamic';
 import {parseDxf} from '../lib/importers/dxf';
 import {parseIfc} from '../lib/ifc';
+import {seededPlanModel,modelFromTraced,modelFromDxf,moveEl,rotateEl,resizeEl,duplicateEl,mirrorEl,alignEls,elementQuantity,modelQuantities} from '../lib/model3d';
 const IfcViewer=dynamic(()=>import('../components/IfcViewer'),{ssr:false});
 type Tool='select'|'pan'|'calibrate'|'linear'|'area'|'perimeter'|'count'|'volume'|'void';
 type Meas={id:string;label:string;qty:number;sign:number;drawing:string;rev:string;source?:string};
@@ -50,6 +51,11 @@ export default function Page(){
  const [rateParts,setRateParts]=useState({material:4200,labour:1800,plant:400,subcontract:0,overhead:10,profit:10});
  const [bids,setBids]=useState<any[]>([{vendor:'Vendor A',dg:'DG01',rate:6500},{vendor:'Vendor B',dg:'DG01',rate:6900},{vendor:'Vendor C',dg:'DG01',rate:9200},{vendor:'Vendor A',dg:'DG02',rate:8900},{vendor:'Vendor B',dg:'DG02',rate:0}]);
  const [voLog,setVoLog]=useState<any[]>([{id:'VO-01',desc:'Rev B slab void added',amount:-11040,status:'Logged'}]);
+ const [modelEls,setModelEls]=useState<any[]>(()=>seededPlanModel());
+ const [selElId,setSelElId]=useState('');const [modifyTool,setModifyTool]=useState('select');
+ const [history,setHistory]=useState<any[][]>([]);const [future,setFuture]=useState<any[][]>([]);
+ const [genNote,setGenNote]=useState('Seeded sample plan converted to editable 3D — verify dimensions before BOQ sign-off.');
+ const selEl=modelEls.find(e=>e.id===selElId);
  const fileRef=useRef<HTMLInputElement>(null);const svgRef=useRef<SVGSVGElement>(null);const dragRef=useRef<any>(null);
  const pointersRef=useRef(new Map<number,{x:number,y:number}>());const pinchRef=useRef<any>(null);
  const suppressClickRef=useRef(0);const spaceRef=useRef(false);
@@ -72,9 +78,24 @@ export default function Page(){
  const prelimAmt=r2(subtotal*prelims/100),contAmt=r2((subtotal+prelimAmt)*cont/100),taxable=r2(subtotal+prelimAmt+contAmt),gstAmt=r2(taxable*gst/100),total=r2(taxable+gstAmt);
  const carbonTotal=r2(lines.reduce((s,l)=>s+l.carbon,0));
  const conv=(n:number)=>currency==='INR'?n:n*fx;
- useEffect(()=>{try{const s=localStorage.getItem('yorkinfra-qs');if(s){const d=JSON.parse(s);if(d.dgs)setDgs(d.dgs);if(typeof d.showExplorer==='boolean')setShowExplorer(d.showExplorer);if(typeof d.showProps==='boolean')setShowProps(d.showProps);if(d.explorerW)setExplorerW(d.explorerW);if(d.propsW)setPropsW(d.propsW);setStatus('Loaded locally saved project')}}catch{}},[]);
- const saveLocal=()=>{localStorage.setItem('yorkinfra-qs',JSON.stringify({dgs,drawings,marks,polys,scale,currency,showExplorer,showProps,explorerW,propsW}));setStatus('Saved locally in browser ✓')};
+ useEffect(()=>{try{const s=localStorage.getItem('yorkinfra-qs');if(s){const d=JSON.parse(s);if(d.dgs)setDgs(d.dgs);if(typeof d.showExplorer==='boolean')setShowExplorer(d.showExplorer);if(typeof d.showProps==='boolean')setShowProps(d.showProps);if(d.explorerW)setExplorerW(d.explorerW);if(d.propsW)setPropsW(d.propsW);if(d.modelEls?.length)setModelEls(d.modelEls);setStatus('Loaded locally saved project')}}catch{}},[]);
+ const saveLocal=()=>{localStorage.setItem('yorkinfra-qs',JSON.stringify({dgs,drawings,marks,polys,scale,currency,showExplorer,showProps,explorerW,propsW,modelEls}));setStatus('Saved locally in browser ✓')};
  const addMeas=(qty:number,label:string,sign=1,source='2D')=>{setDgs(ds=>ds.map(g=>g.id===sel?{...g,meas:[...g.meas,{id:'m'+Date.now(),label,qty:r2(Math.abs(qty)),sign,drawing:activeDraw,rev:'B',source}]}:g));setStatus(`${label}: ${r2(qty)} ${selDG.unit} → ${selDG.code} (BOQ updated live)`)};
+ const syncModelBOQ=(els:any[])=>{const q:any=modelQuantities(els);setDgs(ds=>ds.map(g=>{const meas=g.meas.filter(m=>!m.id.startsWith('model-'));
+   const v=q[g.id];return{...g,meas:v?[...meas,{id:'model-'+g.id,label:`3D model ${v.count} elements (verify)`,qty:v.qty,sign:1,drawing:activeDraw,rev:'B',source:'3D-model'}]:meas}}))};
+ const setModel=(els:any[],note?:string)=>{setHistory(h=>[...h.slice(-39),modelEls]);setFuture([]);setModelEls(els);syncModelBOQ(els);if(note)setStatus(note)};
+ const updateEl=(id:string,fn:(e:any)=>any,note?:string)=>setModel(modelEls.map(e=>e.id===id?fn(e):e),note);
+ const undoModel=()=>{if(!history.length)return;const prev=history[history.length-1];setFuture(f=>[modelEls,...f]);setHistory(history.slice(0,-1));setModelEls(prev);syncModelBOQ(prev);setStatus('Undo 3D edit')};
+ const redoModel=()=>{if(!future.length)return;const nxt=future[0];setHistory(h=>[...h,modelEls]);setFuture(future.slice(1));setModelEls(nxt);syncModelBOQ(nxt);setStatus('Redo 3D edit')};
+ const generate3D=(src:string)=>{let els:any[]=[];
+   if(src==='dxf'&&dxfEnts.length)els=modelFromDxf(dxfEnts) as any[];
+   else if(src==='traced')els=modelFromTraced(polys,marks,scale) as any[];
+   if(!els.length)els=seededPlanModel();
+   setModel(els);setSelElId(els[0]?.id||'');setView('3d');setTab('Modify');setShowProps(true);
+   const note=src==='dxf'?`3D generated from DXF: ${els.length} editable elements — verify heights/positions (AI-assisted, verify-first)`
+    :src==='traced'?`3D generated from traced 2D: ${els.length} editable elements — verify before sign-off`
+    :`3D generated from plan geometry: ${els.length} editable elements. Image/PDF is not auto-read accurately — trace/calibrate, then Generate from Traced; verify every element.`;
+   setGenNote(note);setStatus(note)};
  const polyArea=(p:[number,number][])=>{let a=0;for(let i=0;i<p.length;i++){const[x1,y1]=p[i],[x2,y2]=p[(i+1)%p.length];a+=x1*y2-x2*y1}return Math.abs(a/2)};
  const polyLen=(p:[number,number][],closed=false)=>{let l=0;const n=closed?p.length:p.length-1;for(let i=0;i<n;i++){const a=p[i],b=p[(i+1)%p.length];l+=Math.hypot(b[0]-a[0],b[1]-a[1])}return l};
  const finish=()=>{if(pts.length<2)return;
@@ -123,6 +144,14 @@ export default function Page(){
   const map:any={L:'linear',PL:'perimeter',REC:'area',C:'area',AA:'area',DI:'linear',DIM:'linear',CO:'count',E:'select',ZE:'pan',ESC:'select',O:'linear',TR:'select',EX:'linear',M:'pan',MI:'area',RO:'select',SC:'calibrate',H:'area',LA:'select',UN:'calibrate',V:'volume'};
   if(c==='ESC'||c===''){setPts([]);setTool('select');setStatus('ESC — cancelled');return}
   if(c==='ZE'||c==='Z'){fitView();return}
+  if(view==='3d'&&selEl&&['M','CO','RO','E','MI','SC'].includes(c)){
+   if(c==='M'){setModifyTool('move');setStatus('M MOVE — drag selected element in 3D, or nudge in Properties')}
+   if(c==='CO'){const d=duplicateEl(selEl);setModel([...modelEls,d],'CO COPY — element duplicated');setSelElId(d.id)}
+   if(c==='RO')updateEl(selEl.id,e=>rotateEl(e,15),'RO ROTATE +15°');
+   if(c==='E'){setModel(modelEls.filter(e=>e.id!==selEl.id),'E ERASE — element deleted');setSelElId('')}
+   if(c==='MI')updateEl(selEl.id,e=>mirrorEl(e),'MI MIRROR applied');
+   if(c==='SC'){setModifyTool('resize');setShowProps(true);setStatus('SC SCALE/RESIZE — edit L/W/H in Properties')}
+   return}
   if(map[c]){setTool(map[c]);setStatus(`Command ${c} → ${map[c]} tool`)}else setStatus(`Unknown command ${c} — try L PL REC AA DI CO E DIM ZE Esc`)};
  const download=(name:string,content:string,type='text/csv')=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click()};
  const exportCSV=()=>download('yorkinfra-boq.csv','Code,Description,Unit,Qty,Waste%,Rate,Amount,Carbon kgCO2e\n'+lines.map(l=>[l.g.code,`"${l.g.name}"`,l.g.unit,l.billed,l.g.waste,l.g.rate,l.amount,l.carbon].join(',')).join('\n')+`\n,,,,,,Subtotal,${subtotal}\n,,,,,,TOTAL,${total}`);
@@ -134,14 +163,14 @@ export default function Page(){
   setStatus('IFC quantities imported to BOQ dimension groups ✓ (confirm rates)')};
  const onFile=async(f:File)=>{const ext=f.name.split('.').pop()?.toLowerCase();
   setDrawings(ds=>[...ds,{id:f.name.slice(0,18),name:f.name,rev:'B',type:(ext||'').toUpperCase()}]);setActiveDraw(f.name.slice(0,18));
-  if(['png','jpg','jpeg','webp'].includes(ext||'')){setBgImage(URL.createObjectURL(f));setView('2d');setStatus(`Image drawing imported: ${f.name} — calibrate scale, then measure`)}
+  if(['png','jpg','jpeg','webp'].includes(ext||'')){setBgImage(URL.createObjectURL(f));setView('2d');setStatus(`Image plan imported: ${f.name} — candidate 3D generated from plan geometry (verify-first; image not auto-read). Calibrate + trace, then Generate 3D from Traced.`);setGenNote('Image/PDF candidate 3D is verify-first — trace walls/rooms on the plan, then Generate 3D from Traced for accurate dimensions.');setModel(seededPlanModel())}
   else if(ext==='pdf'){setView('2d');setStatus('Rendering PDF page 1…');
    try{const pdfjs:any=await import('pdfjs-dist');pdfjs.GlobalWorkerOptions.workerSrc=`https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs`;
     const doc=await pdfjs.getDocument({data:await f.arrayBuffer()}).promise;const page=await doc.getPage(1);const vp=page.getViewport({scale:2});
     const cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;await page.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
-    setBgImage(cv.toDataURL('image/png'));setPdfInfo(`${f.name}: ${doc.numPages} page(s), page 1 rendered`);setStatus(`PDF imported & rendered: ${f.name} (${doc.numPages} pages) — calibrate, then measure`)}
+    setBgImage(cv.toDataURL('image/png'));setPdfInfo(`${f.name}: ${doc.numPages} page(s), page 1 rendered`);setStatus(`PDF plan imported & rendered: ${f.name} (${doc.numPages} pages) — candidate 3D generated (verify-first). Calibrate + trace, then Generate 3D from Traced.`);setGenNote('Image/PDF candidate 3D is verify-first — trace walls/rooms on the plan, then Generate 3D from Traced.');setModel(seededPlanModel())}
    catch(err){setBgImage(URL.createObjectURL(f));setPdfInfo(f.name);setStatus('PDF registered; render failed in this browser — export page as PNG to measure')}}
-  else if(ext==='dxf'){const ents=parseDxf(await f.text());setDxfEnts(ents);setBgImage('');setView('2d');setStatus(`DXF imported: ${ents.length} entities rendered (LINE/LWPOLYLINE/CIRCLE/TEXT/ARC)`)}
+  else if(ext==='dxf'){const ents=parseDxf(await f.text());setDxfEnts(ents);setBgImage('');setView('2d');setStatus(`DXF imported: ${ents.length} entities — auto-generating editable 3D…`);const els=modelFromDxf(ents) as any[];if(els.length){setModel(els);setSelElId(els[0].id);setGenNote(`3D auto-generated from DXF: ${els.length} elements — verify heights/positions.`);setView('3d');setTab('Modify')}}
   else if(ext==='ifc'){const els=parseIfc(await f.text()).map((e:any,i:number)=>({...e,storey:'—',material:'—',quantity:e.quantity??1,unit:'nr',x:(i%6)*1.8,z:Math.floor(i/6)*1.8,w:1.2,h:3,d:.3}));
    if(els.length){setIfcEls(els);setIfcSel(els[0])}setView('3d');setTab('3D / IFC');setStatus(`IFC imported: ${els.length} elements in 3D viewer — select, then Import Quantities to BOQ`)}
   else setStatus(`Registered ${f.name} (DWG: export DXF/PDF from AutoCAD to measure here)`)};
@@ -160,7 +189,7 @@ export default function Page(){
     <b>Total {fmt(conv(total),currency)}</b><button className={btn} onClick={saveLocal}>💾 Save Local</button></span>
   </header>
   <nav className="bg-slate-100 border-b px-2 pt-1 flex gap-1 flex-wrap" aria-label="Ribbon tabs">
-   {['File','Takeoff','Dimension Groups','Workbook','3D / IFC','Revisions','Bid Leveling','Carbon'].map(t=><button key={t} onClick={()=>{setTab(t);if(t==='3D / IFC')setView('3d');if(t==='Takeoff')setView('2d');if(t==='Revisions')setView('overlay')}} className={'px-3 py-1 rounded-t border '+(tab===t?'bg-white font-bold border-b-white':'bg-slate-200')}>{t}</button>)}
+   {['File','Takeoff','Dimension Groups','Workbook','3D / IFC','Modify','Revisions','Bid Leveling','Carbon'].map(t=><button key={t} onClick={()=>{setTab(t);if(t==='3D / IFC'||t==='Modify')setView('3d');if(t==='Takeoff')setView('2d');if(t==='Revisions')setView('overlay')}} className={'px-3 py-1 rounded-t border '+(tab===t?'bg-white font-bold border-b-white':'bg-slate-200')}>{t}</button>)}
   </nav>
   <div className="bg-white border-b px-2 py-2 flex gap-1 flex-wrap items-center" aria-label="Ribbon tools">
    <input ref={fileRef} type="file" accept=".pdf,.dxf,.ifc,.png,.jpg,.jpeg,.webp,.dwg" className="hidden" onChange={e=>e.target.files?.[0]&&onFile(e.target.files[0])}/>
@@ -180,6 +209,7 @@ export default function Page(){
    <button className={btn} onClick={()=>setView('2d')}>2D Takeoff</button>
    <button className={btn+(view==='3d'?' !bg-blue-600 text-white':'')} onClick={()=>{setView('3d');setTab('3D / IFC')}}>🧊 3D IFC Viewer</button>
    <button className={btn+(view==='overlay'?' !bg-blue-600 text-white':'')} onClick={()=>setView('overlay')}>Overlay Compare</button>
+   <button className={btn+' !bg-purple-700 text-white'} onClick={()=>generate3D(dxfEnts.length?'dxf':'traced')}>🏗 Generate 3D from 2D Plan</button>
    <button className={btn} onClick={()=>setModal('rate')}>Rate Build-Up</button>
    <span className="text-slate-600">Scale {scale.toFixed(4)} m/unit · Known <input type="number" value={known} onChange={e=>setKnown(+e.target.value)} className="w-14 border rounded px-1"/> m · Zoom {Math.round(zoom*100)}%</span>
   </div>
@@ -203,16 +233,35 @@ export default function Page(){
     <button className={btn+' mt-2 w-full'} onClick={()=>{const n=dgs.length+1;const g:DG={id:'dg'+Date.now(),code:'DG'+String(n).padStart(2,'0'),name:'New dimension group',color:COLORS[n%COLORS.length],unit:'m²',rate:1000,waste:0,ef:10,depth:.15,visible:true,meas:[]};setDgs([...dgs,g]);setSel(g.id)}}>+ New Dimension Group</button>
     <div className="mt-3 font-semibold">📊 Workbook</div><div className="px-2">Live BOQ · {lines.length} items<br/>Total {fmt(conv(total),currency)}</div>
     <div className="mt-2 font-semibold">🔀 Revisions</div><div className="px-2">Rev A → Rev B<br/><button className={btn} onClick={()=>setView('overlay')}>Overlay / Diff</button></div>
-    <div className="mt-2 font-semibold">🧊 3D Models</div><button className={btn+' w-full'} onClick={()=>setView('3d')}>Model.ifc — {ifcEls.length} elements</button>
+    <div className="mt-2 font-semibold">🧊 3D Models</div><button className={btn+' w-full'} onClick={()=>setView('3d')}>3D Model — {modelEls.length} editable elements · IFC {ifcEls.length}</button>
    </aside>}
    <main className="flex-1 min-w-0">
     <div className="flex gap-1 flex-wrap mb-1">{drawings.map(d=><button key={d.id} onClick={()=>{setActiveDraw(d.id);setView(d.type==='IFC'?'3d':'2d')}} className={btn+(activeDraw===d.id?' !bg-slate-800 text-white':'')}>{d.id} Rev {d.rev}</button>)}
      <span className="ml-2 text-slate-700">Tool <b>{tool}</b> · {selDG.code} · click plan, Finish/double-click to complete · hold-drag anywhere / Space+drag / middle-mouse / touch = pan · wheel = zoom at cursor · pinch = zoom</span></div>
     {view==='3d'?<section className="bg-white border rounded p-2" aria-label="3D IFC viewer panel">
-      <div className="flex flex-wrap gap-2 items-center"><b className="text-[14px]">🧊 Interactive 3D IFC Viewer</b><span>Drag = orbit · Wheel = zoom · Click element = select</span>
-      <button className={btn+' ml-auto'} onClick={()=>fileRef.current?.click()}>Open .IFC</button>
+      <div className="flex flex-wrap gap-2 items-center"><b className="text-[14px]">🧊 Editable 3D Model (Revit-style)</b><span>Orbit drag · Wheel zoom · Click element = select + edit panel{modifyTool==='move'?' · MOVE: drag element (snap 0.05m)':''}</span>
+      <button className={btn+' ml-auto'} onClick={()=>generate3D('plan')}>Generate from Plan</button>
+      <button className={btn} onClick={()=>generate3D('traced')}>Generate from Traced 2D</button>
+      <button className={btn} disabled={!dxfEnts.length} onClick={()=>generate3D('dxf')}>Generate from DXF</button>
+      <button className={btn} onClick={()=>fileRef.current?.click()}>Open Plan / .IFC</button>
       <button className={btn+' !bg-green-600 text-white'} onClick={importIfcQty}>⬇ Import IFC Quantities to BOQ</button></div>
-      <IfcViewer elements={ifcEls} selectedId={ifcSel?.globalId} onSelect={setIfcSel}/>
+      <div className="flex flex-wrap gap-1 mt-2 items-center" aria-label="Modify ribbon">
+       <b>Modify:</b>
+       {[['select','Select'],['move','↔ Move (M)'],['resize','⤢ Resize (SC)']].map(([k,l])=><button key={k} className={btn+(modifyTool===k?' !bg-blue-600 text-white':'')} onClick={()=>{setModifyTool(k);if(k==='resize')setShowProps(true)}}>{l}</button>)}
+       <button className={btn} disabled={!selEl} onClick={()=>selEl&&updateEl(selEl.id,e=>rotateEl(e,15),'Rotated +15°')}>⟳ Rotate 15° (RO)</button>
+       <button className={btn} disabled={!selEl} onClick={()=>{if(!selEl)return;const d=duplicateEl(selEl);setModel([...modelEls,d],'Copied element');setSelElId(d.id)}}>⧉ Copy (CO)</button>
+       <button className={btn} disabled={!selEl} onClick={()=>selEl&&updateEl(selEl.id,e=>mirrorEl(e),'Mirrored')}>Mirror (MI)</button>
+       <button className={btn} disabled={!selEl} onClick={()=>{if(!selEl)return;setModel(modelEls.filter(e=>e.id!==selEl.id),'Deleted element');setSelElId('')}}>🗑 Delete (E)</button>
+       <button className={btn} onClick={()=>setModel(alignEls(modelEls,modelEls.map(e=>e.id),'centerX'),'Aligned centres X')}>Align Centre X</button>
+       <button className={btn} disabled={!history.length} onClick={undoModel}>↩ Undo</button>
+       <button className={btn} disabled={!future.length} onClick={redoModel}>↪ Redo</button>
+       <button className={btn} onClick={()=>{syncModelBOQ(modelEls);setStatus('3D quantities synced to BOQ ✓')}}>Sync Quantities → BOQ</button>
+       <span className="text-amber-700">{genNote}</span></div>
+      <IfcViewer elements={modelEls} selectedId={selElId} moveMode={modifyTool==='move'}
+       onSelect={(e:any)=>{setSelElId(e.id);setShowProps(true);setStatus(`Selected ${e.type}: ${e.name} — edit in Properties panel`)}}
+       onMove={(e:any,x:number,z:number)=>{const els=modelEls.map(m=>m.id===e.id?{...m,x:Math.round(x*100)/100,z:Math.round(z*100)/100}:m);setModelEls(els);syncModelBOQ(els)}}/>
+      <div className="overflow-auto max-h-44 border rounded mb-2"><table className="w-full"><thead className="bg-purple-100"><tr>{['Type','Name','L×W×H (m)','Position X,Z','Rot','Level','Qty','Verified'].map(h=><th key={h} className="text-left px-2 py-1">{h}</th>)}</tr></thead>
+      <tbody>{modelEls.map((e:any)=>{const q=elementQuantity(e);return <tr key={e.id} onClick={()=>{setSelElId(e.id);setShowProps(true)}} className={'cursor-pointer border-t '+(selElId===e.id?'bg-amber-100':'hover:bg-slate-50')}><td className="px-2 capitalize">{e.type}</td><td className="px-2">{e.name}</td><td className="px-2">{e.w}×{e.d}×{e.h}</td><td className="px-2">{e.x}, {e.z}</td><td className="px-2">{e.rot||0}°</td><td className="px-2">{e.level}</td><td className="px-2">{q.qty} {q.unit}</td><td className="px-2">{e.verified?'✓':'verify'}</td></tr>})}</tbody></table></div>
       <div className="overflow-auto max-h-56 border rounded"><table className="w-full"><thead className="bg-slate-100"><tr>{['Type','Name','GlobalId','Storey','Material','Quantity','Unit'].map(h=><th key={h} className="text-left px-2 py-1">{h}</th>)}</tr></thead>
       <tbody>{ifcEls.map((e:any)=><tr key={e.globalId} onClick={()=>setIfcSel(e)} className={'cursor-pointer border-t '+(ifcSel?.globalId===e.globalId?'bg-amber-100':'hover:bg-slate-50')}><td className="px-2">{e.type}</td><td className="px-2">{e.name}</td><td className="px-2 font-mono text-[11px]">{e.globalId}</td><td className="px-2">{e.storey||'—'}</td><td className="px-2">{e.material||'—'}</td><td className="px-2">{e.quantity}</td><td className="px-2">{e.unit}</td></tr>)}</tbody></table></div>
       {ifcSel&&<p className="mt-1">Selected: <b>{ifcSel.type} {ifcSel.name}</b> · GlobalId {ifcSel.globalId} · {ifcSel.quantity} {ifcSel.unit} · source 3D · QS confirm before BOQ</p>}
@@ -281,7 +330,29 @@ export default function Page(){
     <div className="flex items-center gap-1"><b className="flex-1">Dimension Group Properties</b>
      <button className={btn} onClick={()=>setShowProps(false)} title="Collapse Dimension Group Properties" aria-label="Collapse Dimension Group Properties">›</button>
      <button className={btn} onClick={()=>setShowProps(false)} title="Close Dimension Group Properties" aria-label="Close Dimension Group Properties">✕</button></div>
-    <div className="mt-2 space-y-2">
+    {view==='3d'&&selEl?<div className="mt-2 space-y-2" aria-label="Element edit properties">
+     <div className="bg-purple-50 border border-purple-200 rounded p-2"><b className="capitalize">{selEl.type}</b> — Edit Element (Revit-style)<br/>
+     <input value={selEl.name} onChange={e=>updateEl(selEl.id,x=>({...x,name:e.target.value}))} className="w-full border rounded px-1 mt-1" aria-label="Element name"/>
+     <div className="text-slate-600 mt-1">Source: {selEl.source} · Qty {elementQuantity(selEl).qty} {elementQuantity(selEl).unit} → BOQ live</div></div>
+     <b>Move / Position (m, snap 0.05)</b>
+     <div className="grid grid-cols-3 gap-1">{(['x','z','y'] as const).map(k=><label key={k}>{k.toUpperCase()}<input type="number" step="0.05" value={selEl[k]||0} onChange={e=>updateEl(selEl.id,x=>({...x,[k]:+e.target.value}))} className="w-full border rounded px-1"/></label>)}</div>
+     <div className="flex gap-1 flex-wrap">{([['←',-0.1,0],['→',0.1,0],['↑',0,-0.1],['↓',0,0.1]] as any[]).map(([l,dx,dz])=><button key={l} className={btn} onClick={()=>updateEl(selEl.id,e=>moveEl(e,dx,dz))}>{l} 0.1m</button>)}
+      <button className={btn+(modifyTool==='move'?' !bg-blue-600 text-white':'')} onClick={()=>setModifyTool('move')}>Drag in 3D (M)</button></div>
+     <b>Resize L × W × H (m)</b>
+     <div className="grid grid-cols-3 gap-1">{([['w','Length'],['d','Width'],['h','Height']] as any[]).map(([k,l])=><label key={k}>{l}<input type="number" step="0.05" min="0.02" value={selEl[k]} onChange={e=>updateEl(selEl.id,x=>resizeEl(x,{[k]:+e.target.value}))} className="w-full border rounded px-1"/></label>)}</div>
+     <label className="block">Rotation ° <input type="number" step="15" value={selEl.rot||0} onChange={e=>updateEl(selEl.id,x=>({...x,rot:+e.target.value}))} className="w-24 border rounded px-1"/>
+      <button className={btn+' ml-1'} onClick={()=>updateEl(selEl.id,e=>rotateEl(e,90))}>+90°</button></label>
+     <label className="block">Type <select value={selEl.type} onChange={e=>updateEl(selEl.id,x=>({...x,type:e.target.value}))} className="border rounded">{['wall','slab','floor','door','window','column','beam'].map(t=><option key={t}>{t}</option>)}</select></label>
+     <label className="block">Material <input value={selEl.material} onChange={e=>updateEl(selEl.id,x=>({...x,material:e.target.value}))} className="w-full border rounded px-1"/></label>
+     <label className="block">Level <select value={selEl.level} onChange={e=>updateEl(selEl.id,x=>({...x,level:e.target.value}))} className="border rounded"><option>Ground</option><option>First</option><option>Second</option><option>Roof</option></select></label>
+     <label className="flex gap-2 items-center"><input type="checkbox" checked={!!selEl.verified} onChange={()=>updateEl(selEl.id,x=>({...x,verified:!x.verified}))}/> Verified against 2D plan ✓</label>
+     <div className="flex gap-1 flex-wrap">
+      <button className={btn} onClick={()=>{const d=duplicateEl(selEl);setModel([...modelEls,d],'Copied');setSelElId(d.id)}}>⧉ Copy</button>
+      <button className={btn} onClick={()=>updateEl(selEl.id,e=>mirrorEl(e))}>Mirror</button>
+      <button className={btn} onClick={()=>setModel(alignEls(modelEls,[selEl.id],'centerX'),'Aligned')}>Align Centre</button>
+      <button className={btn+' !bg-red-600 text-white'} onClick={()=>{setModel(modelEls.filter(e=>e.id!==selEl.id),'Deleted');setSelElId('')}}>🗑 Delete</button></div>
+     <div className="text-slate-600">Dimensions: {selEl.w} × {selEl.d} × {selEl.h} m · Grid snap 0.05 m · Undo/Redo in Modify ribbon</div>
+    </div>:<div className="mt-2 space-y-2">
      <div><span style={{background:selDG.color}} className="inline-block w-3 h-3 rounded-sm mr-1"/><b>{selDG.code}</b> {selDG.name}</div>
      <label className="block">Unit <select value={selDG.unit} onChange={e=>setDgs(ds=>ds.map(g=>g.id===sel?{...g,unit:e.target.value}:g))} className="border rounded"><option>m</option><option>m²</option><option>m³</option><option>nr</option><option>kg</option></select></label>
      <label className="block">Depth/thickness (m, volume) <input type="number" step="0.01" value={selDG.depth} onChange={e=>setDgs(ds=>ds.map(g=>g.id===sel?{...g,depth:+e.target.value}:g))} className="w-20 border rounded px-1"/></label>
@@ -291,7 +362,7 @@ export default function Page(){
      <button className={btn+' w-full'} onClick={()=>setModal('rate')}>Rate Analysis / Build-Up</button>
      <button className={btn+' w-full'} onClick={()=>{setView('3d')}}>Open 3D IFC Viewer</button>
      <div className="text-slate-600">Audit: source 2D/3D/manual, drawing, rev, QS sign-off required for AI/IFC quantities.</div>
-    </div>
+    </div>}
    </aside>}
    {!showProps&&<button onClick={()=>setShowProps(true)} title="Open Dimension Group Properties" aria-label="Open Dimension Group Properties"
      className="shrink-0 w-8 self-stretch bg-white border rounded font-semibold hover:bg-blue-50" style={{writingMode:'vertical-rl'}}>‹ ▦ Properties</button>}

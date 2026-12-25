@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert';
+import{seededPlanModel,modelFromTraced,modelFromDxf,moveEl,rotateEl,resizeEl,duplicateEl,mirrorEl,alignEls,elementQuantity,modelQuantities,snap}from'../src/lib/model3d.mjs';
+test('seeded 2D plan -> 3D elements',()=>{const m=seededPlanModel();assert.ok(m.length>=14);assert.ok(m.some(e=>e.type==='wall'));assert.ok(m.some(e=>e.type==='door'));assert.equal(m[0].h,3)});
+test('traced polys/marks -> walls floor door',()=>{const m=modelFromTraced([{pts:[[0,0],[400,0],[400,320],[0,320]]}],[{x:100,y:0,label:'D1'}],0.025);
+ assert.ok(m.some(e=>e.type==='floor'&&e.w===10));assert.equal(m.filter(e=>e.type==='wall').length,4);assert.ok(m.some(e=>e.type==='door'))});
+test('dxf lines -> walls + slab',()=>{const m=modelFromDxf([{type:'LINE',points:[[0,0],[12,0]]},{type:'LINE',points:[[0,0],[0,8]]}]);assert.ok(m.filter(e=>e.type==='wall').length>=2);assert.ok(m.some(e=>e.type==='slab'))});
+test('revit transforms move rotate resize copy mirror align snap',()=>{const e=seededPlanModel()[0];
+ assert.equal(moveEl(e,0.13,0).x,snap(e.x+0.13));assert.equal(rotateEl(e,90).rot,90);
+ assert.equal(resizeEl(e,{w:5}).w,5);assert.notEqual(duplicateEl(e).id,e.id);assert.equal(mirrorEl({...e,rot:30}).rot,-30);
+ const a=alignEls([{...e,id:'a',x:2,w:2},{...e,id:'b',x:5,w:2}],['a','b'],'left');assert.equal(a[1].x,2)});
+test('quantities to BOQ groups',()=>{const q=modelQuantities(seededPlanModel());assert.ok(q.dg1.qty>0);assert.equal(q.dg4.qty,2);
+ assert.deepEqual(elementQuantity({type:'door'}),{qty:1,unit:'nr'})});
