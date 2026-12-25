@@ -277,7 +277,9 @@ async function importModel(file) {
     'No supported quantities. Export explicit base quantities with SI units or import a CSV schedule.';
   dialog(
     'IFC model · ' + file.name,
-    '<div class="model-grid"><div id="modelView">Loading geometry…</div><div class="stack"><h3>Quantity sets</h3><p class="muted tiny">Choose one measure per scope. Check for overlapping gross and net totals. Selecting a model element only identifies it.</p><div class="stack" style="max-height:42vh;overflow:auto">' +
+    '<div class="model-grid"><div id="modelView">Loading geometry…</div><div class="stack"><div class="flow"><h3 class="grow">Quantity sets</h3>' +
+      unitPicker() +
+      '</div><p class="muted tiny">Choose one measure per scope. Check for overlapping gross and net totals. Selecting a model element only identifies it.</p><div class="stack" style="max-height:42vh;overflow:auto">' +
       (choices || warning) +
       '</div></div></div>',
     (x) => {
