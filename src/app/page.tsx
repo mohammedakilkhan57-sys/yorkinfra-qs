@@ -36,6 +36,9 @@ export default function Page(){
  const [polys,setPolys]=useState<any[]>([{dg:'dg3',pts:[[90,90],[430,90],[430,300],[90,300]]}]);
  const [scale,setScale]=useState(0.025);const [known,setKnown]=useState(12);
  const [zoom,setZoom]=useState(1);const [pan,setPan]=useState({x:0,y:0});
+ const [showExplorer,setShowExplorer]=useState(true);const [showProps,setShowProps]=useState(true);
+ const [explorerW,setExplorerW]=useState(224);const [propsW,setPropsW]=useState(256);
+ const [spaceDown,setSpaceDown]=useState(false);const [panning,setPanning]=useState(false);
  const [currency,setCurrency]=useState('INR');const [fx,setFx]=useState(0.044);
  const [prelims,setPrelims]=useState(5);const [cont,setCont]=useState(10);const [gst,setGst]=useState(18);
  const [modal,setModal]=useState('');const [cmd,setCmd]=useState('');const [status,setStatus]=useState('Ready');
@@ -48,14 +51,29 @@ export default function Page(){
  const [bids,setBids]=useState<any[]>([{vendor:'Vendor A',dg:'DG01',rate:6500},{vendor:'Vendor B',dg:'DG01',rate:6900},{vendor:'Vendor C',dg:'DG01',rate:9200},{vendor:'Vendor A',dg:'DG02',rate:8900},{vendor:'Vendor B',dg:'DG02',rate:0}]);
  const [voLog,setVoLog]=useState<any[]>([{id:'VO-01',desc:'Rev B slab void added',amount:-11040,status:'Logged'}]);
  const fileRef=useRef<HTMLInputElement>(null);const svgRef=useRef<SVGSVGElement>(null);const dragRef=useRef<any>(null);
+ const pointersRef=useRef(new Map<number,{x:number,y:number}>());const pinchRef=useRef<any>(null);
+ const suppressClickRef=useRef(0);const spaceRef=useRef(false);
+ const zoomRef=useRef(1);const panRef=useRef({x:0,y:0});
+ useEffect(()=>{zoomRef.current=zoom},[zoom]);useEffect(()=>{panRef.current=pan},[pan]);
+ // Space+drag pan (ignore while typing in inputs)
+ useEffect(()=>{const dn=(e:KeyboardEvent)=>{const t=e.target as HTMLElement;if(e.code==='Space'&&!/INPUT|TEXTAREA|SELECT/.test(t?.tagName||'')){e.preventDefault();spaceRef.current=true;setSpaceDown(true)}};
+  const up=(e:KeyboardEvent)=>{if(e.code==='Space'){spaceRef.current=false;setSpaceDown(false)}};
+  window.addEventListener('keydown',dn);window.addEventListener('keyup',up);return()=>{window.removeEventListener('keydown',dn);window.removeEventListener('keyup',up)}},[]);
+ // Wheel zoom at cursor, non-passive so page does not scroll away
+ useEffect(()=>{const el=svgRef.current;if(!el)return;const wh=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect();
+   const vx=(e.clientX-r.left)*(800/r.width),vy=(e.clientY-r.top)*(460/r.height);
+   const z0=zoomRef.current,p0=panRef.current;const wx=(vx-p0.x)/z0,wy=(vy-p0.y)/z0;
+   const z1=Math.min(6,Math.max(0.2,z0*Math.exp(-e.deltaY*0.0015)));
+   setZoom(z1);setPan({x:vx-wx*z1,y:vy-wy*z1})};
+  el.addEventListener('wheel',wh,{passive:false});return()=>el.removeEventListener('wheel',wh)});
  const selDG=dgs.find(g=>g.id===sel)||dgs[0];
  const lines=dgs.map(g=>{const q=dgQty(g),billed=r2(q*(1+g.waste/100));return{g,q,billed,amount:r2(billed*g.rate),carbon:r2(billed*g.ef)}});
  const subtotal=r2(lines.reduce((s,l)=>s+l.amount,0));
  const prelimAmt=r2(subtotal*prelims/100),contAmt=r2((subtotal+prelimAmt)*cont/100),taxable=r2(subtotal+prelimAmt+contAmt),gstAmt=r2(taxable*gst/100),total=r2(taxable+gstAmt);
  const carbonTotal=r2(lines.reduce((s,l)=>s+l.carbon,0));
  const conv=(n:number)=>currency==='INR'?n:n*fx;
- useEffect(()=>{try{const s=localStorage.getItem('yorkinfra-qs');if(s){const d=JSON.parse(s);if(d.dgs)setDgs(d.dgs);setStatus('Loaded locally saved project')}}catch{}},[]);
- const saveLocal=()=>{localStorage.setItem('yorkinfra-qs',JSON.stringify({dgs,drawings,marks,polys,scale,currency}));setStatus('Saved locally in browser ✓')};
+ useEffect(()=>{try{const s=localStorage.getItem('yorkinfra-qs');if(s){const d=JSON.parse(s);if(d.dgs)setDgs(d.dgs);if(typeof d.showExplorer==='boolean')setShowExplorer(d.showExplorer);if(typeof d.showProps==='boolean')setShowProps(d.showProps);if(d.explorerW)setExplorerW(d.explorerW);if(d.propsW)setPropsW(d.propsW);setStatus('Loaded locally saved project')}}catch{}},[]);
+ const saveLocal=()=>{localStorage.setItem('yorkinfra-qs',JSON.stringify({dgs,drawings,marks,polys,scale,currency,showExplorer,showProps,explorerW,propsW}));setStatus('Saved locally in browser ✓')};
  const addMeas=(qty:number,label:string,sign=1,source='2D')=>{setDgs(ds=>ds.map(g=>g.id===sel?{...g,meas:[...g.meas,{id:'m'+Date.now(),label,qty:r2(Math.abs(qty)),sign,drawing:activeDraw,rev:'B',source}]}:g));setStatus(`${label}: ${r2(qty)} ${selDG.unit} → ${selDG.code} (BOQ updated live)`)};
  const polyArea=(p:[number,number][])=>{let a=0;for(let i=0;i<p.length;i++){const[x1,y1]=p[i],[x2,y2]=p[(i+1)%p.length];a+=x1*y2-x2*y1}return Math.abs(a/2)};
  const polyLen=(p:[number,number][],closed=false)=>{let l=0;const n=closed?p.length:p.length-1;for(let i=0;i<n;i++){const a=p[i],b=p[(i+1)%p.length];l+=Math.hypot(b[0]-a[0],b[1]-a[1])}return l};
@@ -66,14 +84,45 @@ export default function Page(){
   else if(tool==='area'||tool==='void'){const a=polyArea(pts)*scale*scale;setPolys(ps=>[...ps,{dg:sel,pts}]);addMeas(a,tool==='void'?'Void/deduction':'Area',tool==='void'?-1:1)}
   else if(tool==='volume'){const a=polyArea(pts)*scale*scale;setPolys(ps=>[...ps,{dg:sel,pts}]);addMeas(a*(selDG.depth||0.15),`Volume area×${selDG.depth||0.15}m`)}
   setPts([])};
- const svgPoint=(e:any):[number,number]=>{const r=svgRef.current!.getBoundingClientRect();return[((e.clientX-r.left)/r.width*800-pan.x)/zoom,((e.clientY-r.top)/r.height*460-pan.y)/zoom]};
- const onCanvas=(e:any)=>{if(tool==='pan'||tool==='select')return;const p=svgPoint(e);
+ const toView=(cx:number,cy:number):[number,number]=>{const r=svgRef.current!.getBoundingClientRect();return[(cx-r.left)*(800/r.width),(cy-r.top)*(460/r.height)]};
+ const svgPoint=(e:any):[number,number]=>{const[vx,vy]=toView(e.clientX,e.clientY);return[(vx-panRef.current.x)/zoomRef.current,(vy-panRef.current.y)/zoomRef.current]};
+ const fitView=()=>{setZoom(1);setPan({x:0,y:0});setStatus('Zoom Extents / Fit — whole sheet')};
+ const zoomStep=(f:number)=>{const z1=Math.min(6,Math.max(0.2,zoomRef.current*f));const cx=400,cy=230;const wx=(cx-panRef.current.x)/zoomRef.current,wy=(cy-panRef.current.y)/zoomRef.current;setZoom(z1);setPan({x:cx-wx*z1,y:cy-wy*z1})};
+ // Hold-drag anywhere pans (measure tools: tap/click still measures, drag >4px pans, no snap-back).
+ // Immediate pan: Pan tool, Space+drag, middle/right mouse, touch drag, two-finger pinch zoom+pan.
+ const onPointerDown=(e:any)=>{try{svgRef.current?.setPointerCapture(e.pointerId)}catch{}
+  pointersRef.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointersRef.current.size===2){const[a,b]=[...pointersRef.current.values()];const cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;const[vx,vy]=toView(cx,cy);
+   pinchRef.current={dist:Math.hypot(a.x-b.x,a.y-b.y)||1,zoom:zoomRef.current,wx:(vx-panRef.current.x)/zoomRef.current,wy:(vy-panRef.current.y)/zoomRef.current};
+   dragRef.current=null;setPanning(true);suppressClickRef.current=Date.now()+400;return}
+  const immediate=tool==='pan'||spaceRef.current||e.button===1||e.button===2;
+  dragRef.current={id:e.pointerId,sx:e.clientX,sy:e.clientY,pan:{...panRef.current},active:immediate,moved:false};
+  if(immediate){setPanning(true);suppressClickRef.current=Date.now()+400}};
+ const onPointerMove=(e:any)=>{if(pointersRef.current.has(e.pointerId))pointersRef.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinchRef.current&&pointersRef.current.size>=2){const[a,b]=[...pointersRef.current.values()];const cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;const[vx,vy]=toView(cx,cy);
+   const z1=Math.min(6,Math.max(0.2,pinchRef.current.zoom*(Math.hypot(a.x-b.x,a.y-b.y)/pinchRef.current.dist)));
+   setZoom(z1);setPan({x:vx-pinchRef.current.wx*z1,y:vy-pinchRef.current.wy*z1});suppressClickRef.current=Date.now()+400;return}
+  const d=dragRef.current;if(!d||d.id!==e.pointerId)return;
+  const dx=e.clientX-d.sx,dy=e.clientY-d.sy;
+  if(!d.active&&Math.hypot(dx,dy)>4){d.active=true;d.moved=true;setPanning(true)}
+  if(d.active){d.moved=true;const r=svgRef.current!.getBoundingClientRect();
+   setPan({x:d.pan.x+dx*(800/r.width),y:d.pan.y+dy*(460/r.height)});suppressClickRef.current=Date.now()+400}};
+ const endPointer=(e:any)=>{pointersRef.current.delete(e.pointerId);
+  if(pointersRef.current.size<2)pinchRef.current=null;
+  if(dragRef.current?.id===e.pointerId){if(dragRef.current.moved)suppressClickRef.current=Date.now()+400;dragRef.current=null}
+  if(pointersRef.current.size===0)setPanning(false)};
+ const startResize=(which:'explorer'|'props')=>(e:any)=>{e.preventDefault();const sx=e.clientX,sw=which==='explorer'?explorerW:propsW;
+  const mv=(ev:PointerEvent)=>{const w=which==='explorer'?Math.min(420,Math.max(160,sw+(ev.clientX-sx))):Math.min(440,Math.max(200,sw-(ev.clientX-sx)));
+   if(which==='explorer')setExplorerW(w);else setPropsW(w)};
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up)};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up)};
+ const onCanvas=(e:any)=>{if(Date.now()<suppressClickRef.current)return;if(tool==='pan'||tool==='select'||spaceRef.current)return;const p=svgPoint(e);
   if(tool==='count'){setMarks(m=>[...m,{x:p[0],y:p[1],dg:sel,label:selDG.code}]);addMeas(1,`Count ${selDG.code}`);return}
   setPts(ps=>[...ps,p])};
  const runCmd=(raw:string)=>{const c=raw.trim().toUpperCase();setCmd('');
   const map:any={L:'linear',PL:'perimeter',REC:'area',C:'area',AA:'area',DI:'linear',DIM:'linear',CO:'count',E:'select',ZE:'pan',ESC:'select',O:'linear',TR:'select',EX:'linear',M:'pan',MI:'area',RO:'select',SC:'calibrate',H:'area',LA:'select',UN:'calibrate',V:'volume'};
   if(c==='ESC'||c===''){setPts([]);setTool('select');setStatus('ESC — cancelled');return}
-  if(c==='ZE'){setZoom(1);setPan({x:0,y:0});setStatus('Zoom Extents');return}
+  if(c==='ZE'||c==='Z'){fitView();return}
   if(map[c]){setTool(map[c]);setStatus(`Command ${c} → ${map[c]} tool`)}else setStatus(`Unknown command ${c} — try L PL REC AA DI CO E DIM ZE Esc`)};
  const download=(name:string,content:string,type='text/csv')=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click()};
  const exportCSV=()=>download('yorkinfra-boq.csv','Code,Description,Unit,Qty,Waste%,Rate,Amount,Carbon kgCO2e\n'+lines.map(l=>[l.g.code,`"${l.g.name}"`,l.g.unit,l.billed,l.g.waste,l.g.rate,l.amount,l.carbon].join(',')).join('\n')+`\n,,,,,,Subtotal,${subtotal}\n,,,,,,TOTAL,${total}`);
@@ -121,7 +170,12 @@ export default function Page(){
    <span className="w-px h-6 bg-slate-300 mx-1"/>
    {toolBtn('select','Select')}{toolBtn('pan','✋ Pan')}{toolBtn('calibrate','📐 Calibrate')}{toolBtn('linear','Linear')}{toolBtn('area','Area')}{toolBtn('perimeter','Perimeter')}{toolBtn('count','Count')}{toolBtn('volume','Volume')}{toolBtn('void','Void Deduct')}
    <button className={btn} onClick={finish}>✓ Finish Measure</button><button className={btn} onClick={()=>setPts(p=>p.slice(0,-1))}>Undo Point</button>
-   <button className={btn} onClick={()=>{setZoom(1);setPan({x:0,y:0})}}>Zoom Extents</button>
+   <button className={btn} onClick={fitView} title="Fit whole sheet (ZE)">⛶ Zoom Extents / Fit</button>
+   <button className={btn} onClick={()=>zoomStep(1.25)} aria-label="Zoom in">＋</button>
+   <button className={btn} onClick={()=>zoomStep(0.8)} aria-label="Zoom out">－</button>
+   <span className="w-px h-6 bg-slate-300 mx-1"/>
+   <button className={btn+(showExplorer?' !bg-slate-800 text-white':'')} onClick={()=>setShowExplorer(v=>!v)} aria-pressed={showExplorer} title="Show/hide Project Explorer">☰ Explorer</button>
+   <button className={btn+(showProps?' !bg-slate-800 text-white':'')} onClick={()=>setShowProps(v=>!v)} aria-pressed={showProps} title="Show/hide Dimension Group Properties">▦ Properties</button>
    <span className="w-px h-6 bg-slate-300 mx-1"/>
    <button className={btn} onClick={()=>setView('2d')}>2D Takeoff</button>
    <button className={btn+(view==='3d'?' !bg-blue-600 text-white':'')} onClick={()=>{setView('3d');setTab('3D / IFC')}}>🧊 3D IFC Viewer</button>
@@ -131,8 +185,14 @@ export default function Page(){
   </div>
   <div className="px-2 py-1 bg-amber-50 border-b text-[12px]">Estimate only. AI-assisted quantities need QS human sign-off. Deterministic engine computes totals — never LLM. · <b>{status}</b>{pdfInfo&&<> · {pdfInfo}</>}</div>
   <div className="flex gap-2 p-2 items-start">
-   <aside className="w-56 shrink-0 bg-white border rounded p-2" aria-label="Project Explorer">
-    <b>Project Explorer</b>
+   {!showExplorer&&<button onClick={()=>setShowExplorer(true)} title="Open Project Explorer" aria-label="Open Project Explorer"
+     className="shrink-0 w-8 self-stretch bg-white border rounded font-semibold hover:bg-blue-50" style={{writingMode:'vertical-rl'}}>☰ Project Explorer ›</button>}
+   {showExplorer&&<aside style={{width:explorerW}} className="relative shrink-0 bg-white border rounded p-2" aria-label="Project Explorer">
+    <div className="flex items-center gap-1"><b className="flex-1">Project Explorer</b>
+     <button className={btn} onClick={()=>setShowExplorer(false)} title="Collapse Project Explorer" aria-label="Collapse Project Explorer">‹</button>
+     <button className={btn} onClick={()=>setShowExplorer(false)} title="Close Project Explorer" aria-label="Close Project Explorer">✕</button></div>
+    <div onPointerDown={startResize('explorer')} title="Drag to resize Project Explorer" aria-label="Resize Project Explorer"
+     className="absolute top-0 right-0 h-full w-2 cursor-col-resize hover:bg-blue-200 rounded-r" style={{touchAction:'none'}}/>
     <div className="mt-2 font-semibold">📁 Drawings / Models</div>
     {drawings.map(d=><button key={d.id+d.name} onClick={()=>{setActiveDraw(d.id);setView(d.type==='IFC'?'3d':'2d')}} className={'block w-full text-left px-2 py-1 rounded '+(activeDraw===d.id?'bg-blue-100 font-semibold':'hover:bg-slate-100')}>{d.type==='IFC'?'🧊':'📄'} {d.name} <span className="text-slate-500">Rev {d.rev} · {d.type}</span></button>)}
     <div className="mt-3 font-semibold">🎨 Dimension Groups</div>
@@ -144,10 +204,10 @@ export default function Page(){
     <div className="mt-3 font-semibold">📊 Workbook</div><div className="px-2">Live BOQ · {lines.length} items<br/>Total {fmt(conv(total),currency)}</div>
     <div className="mt-2 font-semibold">🔀 Revisions</div><div className="px-2">Rev A → Rev B<br/><button className={btn} onClick={()=>setView('overlay')}>Overlay / Diff</button></div>
     <div className="mt-2 font-semibold">🧊 3D Models</div><button className={btn+' w-full'} onClick={()=>setView('3d')}>Model.ifc — {ifcEls.length} elements</button>
-   </aside>
+   </aside>}
    <main className="flex-1 min-w-0">
     <div className="flex gap-1 flex-wrap mb-1">{drawings.map(d=><button key={d.id} onClick={()=>{setActiveDraw(d.id);setView(d.type==='IFC'?'3d':'2d')}} className={btn+(activeDraw===d.id?' !bg-slate-800 text-white':'')}>{d.id} Rev {d.rev}</button>)}
-     <span className="ml-2 text-slate-700">Tool <b>{tool}</b> · {selDG.code} · click plan, Finish/double-click to complete · hold-drag pan · wheel zoom</span></div>
+     <span className="ml-2 text-slate-700">Tool <b>{tool}</b> · {selDG.code} · click plan, Finish/double-click to complete · hold-drag anywhere / Space+drag / middle-mouse / touch = pan · wheel = zoom at cursor · pinch = zoom</span></div>
     {view==='3d'?<section className="bg-white border rounded p-2" aria-label="3D IFC viewer panel">
       <div className="flex flex-wrap gap-2 items-center"><b className="text-[14px]">🧊 Interactive 3D IFC Viewer</b><span>Drag = orbit · Wheel = zoom · Click element = select</span>
       <button className={btn+' ml-auto'} onClick={()=>fileRef.current?.click()}>Open .IFC</button>
@@ -158,12 +218,12 @@ export default function Page(){
       {ifcSel&&<p className="mt-1">Selected: <b>{ifcSel.type} {ifcSel.name}</b> · GlobalId {ifcSel.globalId} · {ifcSel.quantity} {ifcSel.unit} · source 3D · QS confirm before BOQ</p>}
      </section>
     :<section className="bg-white border rounded overflow-hidden" aria-label="2D drawing canvas">
-      <svg ref={svgRef} viewBox="0 0 800 460" className="w-full block bg-[#f7f5ef]" style={{cursor:tool==='pan'?'grab':'crosshair',touchAction:'none'}}
-       onClick={onCanvas} onDoubleClick={finish}
-       onWheel={e=>setZoom(z=>Math.min(4,Math.max(.4,z-e.deltaY*0.001)))}
-       onPointerDown={e=>{dragRef.current={x:e.clientX,y:e.clientY,pan:{...pan},active:tool==='pan'||e.button===1||e.button===2}}}
-       onPointerMove={e=>{if(dragRef.current?.active)setPan({x:dragRef.current.pan.x+(e.clientX-dragRef.current.x),y:dragRef.current.pan.y+(e.clientY-dragRef.current.y)})}}
-       onPointerUp={()=>dragRef.current=null} onContextMenu={e=>e.preventDefault()}>
+      <svg ref={svgRef} viewBox="0 0 800 460" className="w-full block bg-[#f7f5ef] select-none" role="application"
+       aria-label="Drawing sheet - hold and drag to pan, wheel or pinch to zoom"
+       style={{cursor:panning?'grabbing':(tool==='pan'||spaceDown?'grab':'crosshair'),touchAction:'none'}}
+       onClick={onCanvas} onDoubleClick={e=>{if(Date.now()>=suppressClickRef.current)finish()}}
+       onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+       onPointerUp={endPointer} onPointerCancel={endPointer} onContextMenu={e=>e.preventDefault()}>
        <g transform={`translate(${pan.x},${pan.y}) scale(${zoom})`}>
         {bgImage?<image href={bgImage} x={40} y={30} width={720} height={400} preserveAspectRatio="xMidYMid meet"/>:
         dxfEnts.length?<g stroke="#334155" fill="none">{dxfEnts.map((e:any,i:number)=>e.type==='CIRCLE'&&e.points?.[0]?<circle key={i} cx={dxfXY(e.points[0])[0]} cy={dxfXY(e.points[0])[1]} r={Math.max(3,(e.radius||1)*4)}/>:e.type==='TEXT'?<text key={i} x={dxfXY(e.points?.[0]||[0,0])[0]} y={dxfXY(e.points?.[0]||[0,0])[1]} fontSize={11} fill="#334155" stroke="none">{e.texts?.[0]}</text>:<polyline key={i} points={(e.points||[]).map((p:any)=>dxfXY(p).join(',')).join(' ')}/>)}</g>:
@@ -215,8 +275,12 @@ export default function Page(){
     {tab==='Carbon'&&<section className="bg-white border rounded mt-2 p-2" aria-label="Carbon"><b>Embodied Carbon</b> — total {(carbonTotal/1000).toFixed(1)} tCO₂e
      {lines.map(l=><div key={l.g.id} className="flex gap-2 items-center mt-1"><span className="w-40">{l.g.code} {l.g.name}</span><span className="bg-green-600 h-4 inline-block" style={{width:Math.max(4,l.carbon/Math.max(1,carbonTotal)*400)}}/><span>{l.carbon} kgCO₂e</span></div>)}</section>}
    </main>
-   <aside className="w-64 shrink-0 bg-white border rounded p-2" aria-label="Dimension group properties">
-    <b>Dimension Group Properties</b>
+   {showProps&&<aside style={{width:propsW}} className="relative shrink-0 bg-white border rounded p-2" aria-label="Dimension group properties">
+    <div onPointerDown={startResize('props')} title="Drag to resize Dimension Group Properties" aria-label="Resize Dimension Group Properties"
+     className="absolute top-0 left-0 h-full w-2 cursor-col-resize hover:bg-blue-200 rounded-l" style={{touchAction:'none'}}/>
+    <div className="flex items-center gap-1"><b className="flex-1">Dimension Group Properties</b>
+     <button className={btn} onClick={()=>setShowProps(false)} title="Collapse Dimension Group Properties" aria-label="Collapse Dimension Group Properties">›</button>
+     <button className={btn} onClick={()=>setShowProps(false)} title="Close Dimension Group Properties" aria-label="Close Dimension Group Properties">✕</button></div>
     <div className="mt-2 space-y-2">
      <div><span style={{background:selDG.color}} className="inline-block w-3 h-3 rounded-sm mr-1"/><b>{selDG.code}</b> {selDG.name}</div>
      <label className="block">Unit <select value={selDG.unit} onChange={e=>setDgs(ds=>ds.map(g=>g.id===sel?{...g,unit:e.target.value}:g))} className="border rounded"><option>m</option><option>m²</option><option>m³</option><option>nr</option><option>kg</option></select></label>
@@ -228,7 +292,9 @@ export default function Page(){
      <button className={btn+' w-full'} onClick={()=>{setView('3d')}}>Open 3D IFC Viewer</button>
      <div className="text-slate-600">Audit: source 2D/3D/manual, drawing, rev, QS sign-off required for AI/IFC quantities.</div>
     </div>
-   </aside>
+   </aside>}
+   {!showProps&&<button onClick={()=>setShowProps(true)} title="Open Dimension Group Properties" aria-label="Open Dimension Group Properties"
+     className="shrink-0 w-8 self-stretch bg-white border rounded font-semibold hover:bg-blue-50" style={{writingMode:'vertical-rl'}}>‹ ▦ Properties</button>}
   </div>
   <footer className="sticky bottom-0 bg-slate-900 text-white px-3 py-2 flex gap-2 items-center">
    <label>Command:</label><input value={cmd} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')runCmd(cmd);if(e.key==='Escape')runCmd('ESC')}} placeholder="L PL REC AA DI CO E DIM ZE Esc — Enter" className="flex-1 text-black rounded px-2 py-1"/>
