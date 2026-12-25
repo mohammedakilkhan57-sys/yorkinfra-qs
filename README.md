@@ -25,6 +25,20 @@ Live Muse Space MVP: YorkInfra QS (separate hosted copy).
 
 Plus: hierarchical BOQ (Indian DSR/CPWD, NRM2, Uniclass, CSI MasterFormat, custom), estimate summary (preliminaries/contingency/discount/GST), bid leveling matrix, carbon kgCO2e rollup, audit metadata on every quantity (`sourceType, drawingId, rev, confidence, verifiedBy`), Gemini schedule endpoint with Zod validation + QS sign-off warnings.
 
+## Live website (GitHub Pages)
+Live app: https://mohammedakilkhan57-sys.github.io/yorkinfra-qs/
+
+The repo deploys the actual Next.js app (not this README) via GitHub Actions
+(`.github/workflows/deploy-pages.yml`): on push to `main` it runs tests, builds a
+static export (`output: 'export'`, `basePath: '/yorkinfra-qs'`) into `out/`, and
+publishes `out/` with `actions/deploy-pages`. One-time repo setting required:
+**Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+Local check: `npm run build:pages` then serve `out/` under `/yorkinfra-qs/`.
+Note: the Gemini `POST /api/takeoff/parse-schedule` route cannot run on static
+Pages hosting; `scripts/build-pages.sh` excludes it from the Pages build only.
+It stays available in local dev / a server deployment.
+
 ## Setup
 ```bash
 cp .env.example .env.local
