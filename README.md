@@ -7,7 +7,7 @@ Live Muse Space MVP: YorkInfra QS (separate hosted copy).
 ## Feature status
 | Feature | Status | Where |
 |---|---|---|
-| PDF and image drawing import | ✅ | `src/lib/importers/drawing.mjs` (register + normalized markup; pdf.js render to wire) |
+| PDF and image drawing import | ✅ | UI: pdf.js renders PDF page 1; image renders on canvas |
 | Basic AutoCAD DXF import | ✅ | `src/lib/importers/dxf.mjs` (LINE/LWPOLYLINE/CIRCLE/TEXT) |
 | Drawing scale calibration | ✅ | `engine.calibrate`, locked X/Y aspect |
 | Area and length measurement | ✅ | `engine.scaledArea/scaledLength/perimeter` |
@@ -15,7 +15,7 @@ Live Muse Space MVP: YorkInfra QS (separate hosted copy).
 | Item counting and deductions | ✅ | `engine.countItems/areaWithDeductions` |
 | Automatic BOQ preparation | ✅ | dimension groups → `engine.autoBoq` live into workbook |
 | Material and labour rate analysis | ✅ | `engine.rateBuildUp` (material+labour+plant+subcontract+overhead/profit, GST in totals) |
-| Interactive 3D IFC viewer | ✅ | `src/components/IfcViewer.tsx` Three.js (box geometry; web-ifc B-rep to wire) |
+| Interactive 3D IFC viewer | ✅ | UI 3D/IFC tab: Three.js orbit/zoom/click-select + GlobalId/storey/material table (box geometry) |
 | IFC quantity import | ✅ | `src/lib/ifc.mjs` (GlobalId/type/name; QS confirms quantities) |
 | Drawing overlay and comparison | ✅ | `engine.overlayCompare` |
 | Cost revision tracking | ✅ | `engine.revisionDiff` Rev A/B delta, variance %, VO log |
@@ -61,4 +61,4 @@ GitHub: secrets only via env vars, never commit `.env.local`.
 - `tests/` node:test — deductions, calibration, volume, dimension groups, DXF/IFC, currency, exports, storage
 
 ## Limits (honest)
-First-pass repo shells: PDF page rendering (pdf.js), full DXF entity coverage, web-ifc B-rep tessellation and live Gemini call are integration points. Exchange rates are editable indicative values, not live FX. IFC quantities need QS confirmation before applying.
+UI-verified explorer/dimension groups, 3D IFC, PDF/DXF/image render, calibration, measure tools, live BOQ, rate analysis, overlay, revision/VO, bid leveling, exports, INR/SAR, local save, commands, pan. Limits: PDF page 1 only, DXF basic entities, IFC box geometry not B-rep, DWG needs DXF/PDF export. Exchange rates are editable indicative values, not live FX. IFC quantities need QS confirmation before applying.

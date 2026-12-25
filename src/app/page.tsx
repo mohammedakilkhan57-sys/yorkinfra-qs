@@ -1,159 +1,244 @@
 'use client';
 import {useEffect,useMemo,useRef,useState} from 'react';
-type Tool='select'|'pan'|'calibrate'|'linear'|'area'|'perimeter'|'count'|'volume';
-type DG={id:string;code:string;name:string;color:string;unit:string;rate:number;waste:number;ef:number;depth:number;meas:{id:string;label:string;qty:number;sign:number;drawing:string;rev:string}[]};
+import dynamic from 'next/dynamic';
+import {parseDxf} from '../lib/importers/dxf';
+import {parseIfc} from '../lib/ifc';
+const IfcViewer=dynamic(()=>import('../components/IfcViewer'),{ssr:false});
+type Tool='select'|'pan'|'calibrate'|'linear'|'area'|'perimeter'|'count'|'volume'|'void';
+type Meas={id:string;label:string;qty:number;sign:number;drawing:string;rev:string;source?:string};
+type DG={id:string;code:string;name:string;color:string;unit:string;rate:number;waste:number;ef:number;depth:number;visible:boolean;meas:Meas[]};
 const COLORS=['#e11d48','#2563eb','#16a34a','#f59e0b','#9333ea','#0891b2','#db2777','#65a30d'];
 const seedDG:DG[]=[
-{id:'dg1',code:'DG01',name:'Brickwork 230mm external walls',color:COLORS[0],unit:'m³',rate:6800,waste:5,ef:180,depth:.23,meas:[{id:'m1',label:'North wall 12.0×3.0×0.23',qty:8.28,sign:1,drawing:'A-101',rev:'B'},{id:'m2',label:'South wall',qty:8.28,sign:1,drawing:'A-101',rev:'B'},{id:'m3',label:'East+West walls',qty:11.04,sign:1,drawing:'A-101',rev:'B'},{id:'m4',label:'Less openings',qty:3.1,sign:-1,drawing:'A-101',rev:'B'}]},
-{id:'dg2',code:'DG02',name:'RCC M25 slab 150mm',color:COLORS[1],unit:'m³',rate:9200,waste:3,ef:320,depth:.15,meas:[{id:'m5',label:'Slab 96m² × 0.15',qty:14.4,sign:1,drawing:'S-201',rev:'B'},{id:'m6',label:'Less stair void',qty:1.2,sign:-1,drawing:'S-201',rev:'B'}]},
-{id:'dg3',code:'DG03',name:'Floor tiling 600×600',color:COLORS[2],unit:'m²',rate:1450,waste:10,ef:28,depth:0,meas:[{id:'m7',label:'Living+bedrooms',qty:78.5,sign:1,drawing:'A-101',rev:'B'},{id:'m8',label:'Kitchen',qty:12.4,sign:1,drawing:'A-101',rev:'B'}]},
-{id:'dg4',code:'DG04',name:'Doors D1 900×2100',color:COLORS[3],unit:'nr',rate:18500,waste:0,ef:45,depth:0,meas:[{id:'m9',label:'Count D1',qty:6,sign:1,drawing:'A-102',rev:'B'}]},
-{id:'dg5',code:'DG05',name:'Windows W1 aluminium',color:COLORS[4],unit:'nr',rate:14200,waste:0,ef:60,depth:0,meas:[{id:'m10',label:'Count W1',qty:8,sign:1,drawing:'A-102',rev:'B'}]},
-{id:'dg6',code:'DG06',name:'Internal plaster 12mm',color:COLORS[5],unit:'m²',rate:320,waste:5,ef:6,depth:0,meas:[{id:'m11',label:'Plaster both sides',qty:214,sign:1,drawing:'A-101',rev:'B'},{id:'m12',label:'Less openings',qty:18,sign:-1,drawing:'A-101',rev:'B'}]}];
-const drawings=[{id:'A-101',name:'A-101 Ground Floor Plan',rev:'B',type:'PDF'},{id:'A-102',name:'A-102 Door/Window Schedule',rev:'B',type:'PDF'},{id:'S-201',name:'S-201 Slab Layout',rev:'B',type:'DXF'},{id:'M-301',name:'Model.ifc — 3D',rev:'B',type:'IFC'}];
+{id:'dg1',code:'DG01',name:'Brickwork 230mm external walls',color:COLORS[0],unit:'m³',rate:6800,waste:5,ef:180,depth:.23,visible:true,meas:[{id:'m1',label:'North wall 12.0×3.0×0.23',qty:8.28,sign:1,drawing:'A-101',rev:'B'},{id:'m2',label:'South wall',qty:8.28,sign:1,drawing:'A-101',rev:'B'},{id:'m3',label:'East+West walls',qty:11.04,sign:1,drawing:'A-101',rev:'B'},{id:'m4',label:'Less openings',qty:3.1,sign:-1,drawing:'A-101',rev:'B'}]},
+{id:'dg2',code:'DG02',name:'RCC M25 slab 150mm',color:COLORS[1],unit:'m³',rate:9200,waste:3,ef:320,depth:.15,visible:true,meas:[{id:'m5',label:'Slab 96m² × 0.15',qty:14.4,sign:1,drawing:'S-201',rev:'B'},{id:'m6',label:'Less stair void',qty:1.2,sign:-1,drawing:'S-201',rev:'B'}]},
+{id:'dg3',code:'DG03',name:'Floor tiling 600×600',color:COLORS[2],unit:'m²',rate:1450,waste:10,ef:28,depth:0,visible:true,meas:[{id:'m7',label:'Living+bedrooms',qty:78.5,sign:1,drawing:'A-101',rev:'B'},{id:'m8',label:'Kitchen',qty:12.4,sign:1,drawing:'A-101',rev:'B'}]},
+{id:'dg4',code:'DG04',name:'Doors D1 900×2100',color:COLORS[3],unit:'nr',rate:18500,waste:0,ef:45,depth:0,visible:true,meas:[{id:'m9',label:'Count D1',qty:6,sign:1,drawing:'A-102',rev:'B'}]},
+{id:'dg5',code:'DG05',name:'Windows W1 aluminium',color:COLORS[4],unit:'nr',rate:14200,waste:0,ef:60,depth:0,visible:true,meas:[{id:'m10',label:'Count W1',qty:8,sign:1,drawing:'A-102',rev:'B'}]},
+{id:'dg6',code:'DG06',name:'Internal plaster 12mm',color:COLORS[5],unit:'m²',rate:320,waste:5,ef:6,depth:0,visible:true,meas:[{id:'m11',label:'Plaster both sides',qty:214,sign:1,drawing:'A-101',rev:'B'},{id:'m12',label:'Less openings',qty:18,sign:-1,drawing:'A-101',rev:'B'}]}];
+const seedIfc=[
+{globalId:'2f$WallN01',type:'IfcWall',name:'External Wall North',storey:'Ground',material:'Brick 230',quantity:8.28,unit:'m³',x:4,z:-0.1,w:10,h:3,d:.23},
+{globalId:'2f$WallS01',type:'IfcWall',name:'External Wall South',storey:'Ground',material:'Brick 230',quantity:8.28,unit:'m³',x:4,z:7.1,w:10,h:3,d:.23},
+{globalId:'2f$Slab001',type:'IfcSlab',name:'Ground Slab 150',storey:'Ground',material:'RCC M25',quantity:13.2,unit:'m³',x:4,z:3.5,w:10,h:.2,d:7.4},
+{globalId:'2f$Col0001',type:'IfcColumn',name:'Column C1 300×450',storey:'Ground',material:'RCC M25',quantity:0.41,unit:'m³',x:0,z:0,w:.3,h:3,d:.45},
+{globalId:'2f$Col0002',type:'IfcColumn',name:'Column C2 300×450',storey:'Ground',material:'RCC M25',quantity:0.41,unit:'m³',x:8,z:0,w:.3,h:3,d:.45},
+{globalId:'2f$Beam001',type:'IfcBeam',name:'Beam B1 230×450',storey:'Ground',material:'RCC M25',quantity:1.04,unit:'m³',x:4,z:0,w:8,h:.45,d:.23,y:2.55},
+{globalId:'2f$Door001',type:'IfcDoor',name:'Door D1 900×2100',storey:'Ground',material:'Timber',quantity:1,unit:'nr',x:2,z:7,w:.9,h:2.1,d:.1},
+{globalId:'2f$Win0001',type:'IfcWindow',name:'Window W1 1500×1200',storey:'Ground',material:'Aluminium',quantity:1,unit:'nr',x:6,z:7,w:1.5,h:1.2,d:.1,y:1}];
 const fmt=(n:number,c='INR')=>new Intl.NumberFormat(c==='INR'?'en-IN':'en-US',{style:'currency',currency:c,maximumFractionDigits:0}).format(n);
 const r2=(n:number)=>Math.round(n*100)/100;
+const dgQty=(g:DG)=>r2(g.meas.reduce((s,m)=>s+m.sign*m.qty,0));
 export default function Page(){
  const [tab,setTab]=useState('Takeoff');const [tool,setTool]=useState<Tool>('area');
+ const [view,setView]=useState<'2d'|'3d'|'overlay'>('2d');
  const [dgs,setDgs]=useState<DG[]>(seedDG);const [sel,setSel]=useState('dg1');
  const [pts,setPts]=useState<[number,number][]>([]);
- const [marks,setMarks]=useState([{x:180,y:120,dg:'dg4',label:'D1'},{x:520,y:120,dg:'dg5',label:'W1'},{x:620,y:300,dg:'dg5',label:'W1'}]);
- const [scale,setScale]=useState(0.025);const [calKnown,setCalKnown]=useState(12);
- const [currency,setCurrency]=useState<'INR'|'SAR'>('INR');const [fx,setFx]=useState(0.045);
- const [gst,setGst]=useState(18);const [prelims,setPrelims]=useState(5);const [cont,setCont]=useState(10);
- const [cmd,setCmd]=useState('');const [cmdLog,setCmdLog]=useState('Type L, PL, REC, AA, DI, CO, E, DIM, ZE, Esc — Enter');
- const [modal,setModal]=useState(false);const [saved,setSaved]=useState('');
- const [zoom,setZoom]=useState(1);const [pan,setPan]=useState([0,0]);const drag=useRef<any>(null);
- const [img,setImg]=useState<string|null>(null);const [drawing,setDrawing]=useState('A-101');
- const [rp,setRp]=useState({material:4200,labour:1800,plant:300,sub:0,oh:10,profit:10});
+ const [marks,setMarks]=useState<any[]>([{x:180,y:120,dg:'dg4',label:'D1'},{x:520,y:120,dg:'dg5',label:'W1'},{x:620,y:300,dg:'dg5',label:'W1'}]);
+ const [polys,setPolys]=useState<any[]>([{dg:'dg3',pts:[[90,90],[430,90],[430,300],[90,300]]}]);
+ const [scale,setScale]=useState(0.025);const [known,setKnown]=useState(12);
+ const [zoom,setZoom]=useState(1);const [pan,setPan]=useState({x:0,y:0});
+ const [currency,setCurrency]=useState('INR');const [fx,setFx]=useState(0.044);
+ const [prelims,setPrelims]=useState(5);const [cont,setCont]=useState(10);const [gst,setGst]=useState(18);
+ const [modal,setModal]=useState('');const [cmd,setCmd]=useState('');const [status,setStatus]=useState('Ready');
+ const [drawings,setDrawings]=useState([{id:'A-101',name:'A-101 Ground Floor Plan',rev:'B',type:'PDF'},{id:'A-102',name:'A-102 Door/Window Schedule',rev:'B',type:'PDF'},{id:'S-201',name:'S-201 Slab Layout',rev:'B',type:'DXF'},{id:'M-301',name:'Model.ifc — 3D',rev:'B',type:'IFC'}]);
+ const [activeDraw,setActiveDraw]=useState('A-101');
+ const [bgImage,setBgImage]=useState('');const [dxfEnts,setDxfEnts]=useState<any[]>([]);const [pdfInfo,setPdfInfo]=useState('');
+ const [ifcEls,setIfcEls]=useState<any[]>(seedIfc);const [ifcSel,setIfcSel]=useState<any>(seedIfc[0]);
+ const [overlayOpacity,setOverlayOpacity]=useState(0.45);
+ const [rateParts,setRateParts]=useState({material:4200,labour:1800,plant:400,subcontract:0,overhead:10,profit:10});
+ const [bids,setBids]=useState<any[]>([{vendor:'Vendor A',dg:'DG01',rate:6500},{vendor:'Vendor B',dg:'DG01',rate:6900},{vendor:'Vendor C',dg:'DG01',rate:9200},{vendor:'Vendor A',dg:'DG02',rate:8900},{vendor:'Vendor B',dg:'DG02',rate:0}]);
+ const [voLog,setVoLog]=useState<any[]>([{id:'VO-01',desc:'Rev B slab void added',amount:-11040,status:'Logged'}]);
+ const fileRef=useRef<HTMLInputElement>(null);const svgRef=useRef<SVGSVGElement>(null);const dragRef=useRef<any>(null);
+ const selDG=dgs.find(g=>g.id===sel)||dgs[0];
+ const lines=dgs.map(g=>{const q=dgQty(g),billed=r2(q*(1+g.waste/100));return{g,q,billed,amount:r2(billed*g.rate),carbon:r2(billed*g.ef)}});
+ const subtotal=r2(lines.reduce((s,l)=>s+l.amount,0));
+ const prelimAmt=r2(subtotal*prelims/100),contAmt=r2((subtotal+prelimAmt)*cont/100),taxable=r2(subtotal+prelimAmt+contAmt),gstAmt=r2(taxable*gst/100),total=r2(taxable+gstAmt);
+ const carbonTotal=r2(lines.reduce((s,l)=>s+l.carbon,0));
  const conv=(n:number)=>currency==='INR'?n:n*fx;
- const lines=useMemo(()=>dgs.map(d=>{const qty=r2(d.meas.reduce((s,m)=>s+m.sign*m.qty,0)*(1+d.waste/100));return{...d,qty,amount:r2(qty*d.rate),carbon:r2(qty*d.ef)}}),[dgs]);
- const sub=lines.reduce((s,l)=>s+l.amount,0),pre=sub*prelims/100,con=(sub+pre)*cont/100,taxable=sub+pre+con,tax=taxable*gst/100,total=taxable+tax,carbon=lines.reduce((s,l)=>s+l.carbon,0);
- const active=dgs.find(d=>d.id===sel)||dgs[0];
- useEffect(()=>{try{const s=localStorage.getItem('yorkinfra-qs-v2');if(s){const j=JSON.parse(s);if(j.dgs?.length)setDgs(j.dgs)}}catch{}},[]);
- function save(){localStorage.setItem('yorkinfra-qs-v2',JSON.stringify({dgs,currency,gst}));setSaved('Saved locally '+new Date().toLocaleTimeString())}
- function addMeas(qty:number,label:string,sign=1){setDgs(ds=>ds.map(d=>d.id===sel?{...d,meas:[...d.meas,{id:Date.now()+'',label,qty:r2(qty),sign,drawing,rev:'B'}]}:d))}
- function polyArea(p:[number,number][]){let a=0;p.forEach((q,i)=>{const n=p[(i+1)%p.length];a+=q[0]*n[1]-n[0]*q[1]});return Math.abs(a/2)*scale*scale}
- function polyLen(p:[number,number][],closed=false){let l=0;for(let i=0;i<(closed?p.length:p.length-1);i++){const a=p[i],b=p[(i+1)%p.length];l+=Math.hypot(b[0]-a[0],b[1]-a[1])}return l*scale}
- function finish(){if(pts.length<2)return;
-  if(tool==='linear')addMeas(polyLen(pts),`Linear ${polyLen(pts).toFixed(2)}m`);
-  else if(tool==='perimeter')addMeas(polyLen(pts,true),`Perimeter ${polyLen(pts,true).toFixed(2)}m`);
-  else if(tool==='area')addMeas(polyArea(pts),`Area ${polyArea(pts).toFixed(2)}m²`);
-  else if(tool==='volume')addMeas(polyArea(pts)*(active.depth||.15),`Volume ${polyArea(pts).toFixed(2)}m² × ${active.depth||.15}m`);
-  setPts([])}
- function onCanvas(e:any){if(drag.current?.moved)return;const rect=e.currentTarget.getBoundingClientRect();
-  // map screen to svg coords approx (viewBox 900x520)
-  const x=((e.clientX-rect.left-pan[0])/zoom)*(900/rect.width),y=((e.clientY-rect.top-pan[1])/zoom)*(520/rect.height);
-  if(tool==='pan'||tool==='select')return;
-  if(tool==='count'){setMarks(m=>[...m,{x,y,dg:sel,label:active.code.slice(2)}]);addMeas(1,'Count +1');return}
-  const np:[number,number][]=[...pts,[x,y]];setPts(np);
-  if(tool==='calibrate'&&np.length===2){const px=Math.hypot(np[1][0]-np[0][0],np[1][1]-np[0][1]);if(px){setScale(calKnown/px);setCmdLog(`Calibrated ${px.toFixed(0)} units = ${calKnown}m`)}setPts([])}}
- function runCmd(){const c=cmd.trim().toUpperCase();setCmd('');const map:any={L:'linear',PL:'perimeter',REC:'area',AA:'area',DI:'linear',C:'count',DIM:'linear',O:'perimeter',TR:'select',EX:'linear',M:'pan',MI:'select',RO:'select',SC:'calibrate',H:'area',LA:'select',UN:'calibrate'};
-  if(c==='ESC'){setPts([]);setTool('select');setCmdLog('Cancelled')}
-  else if(c==='ZE'){setZoom(1);setPan([0,0]);setCmdLog('Zoom extents')}
-  else if(c==='E'){setDgs(ds=>ds.map(d=>d.id===sel?{...d,meas:d.meas.slice(0,-1)}:d));setCmdLog('Erased last measurement '+active.code)}
-  else if(c==='CO'){const id='dg'+Date.now();setDgs(ds=>[...ds,{...active,id,code:'DG'+String(ds.length+1).padStart(2,'0'),name:active.name+' (copy)'}]);setCmdLog('Copied '+active.code)}
-  else if(map[c]){setTool(map[c]);setCmdLog(c+' → '+map[c]+'. Click points, double-click/Finish.')}
-  else setCmdLog('Unknown '+c+' — L PL REC AA DI CO E ZE DIM Esc')}
- function dl(name:string,content:string,type='text/csv'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click()}
- function exportCSV(){dl('YorkInfra-QS-BOQ.csv','Code,Description,Unit,Qty,Rate,Amount,Carbon\n'+lines.map(l=>[l.code,`"${l.name}"`,l.unit,l.qty,l.rate,l.amount,l.carbon].join(',')).join('\n')+`\n,,,,Subtotal,${r2(sub)}\n,,,,Total incl GST,${r2(total)}`)}
- const rb=(label:string,fn:()=>void,on=false)=><button key={label} onClick={fn} className={`px-2 py-1 rounded text-[11px] whitespace-pre-line leading-tight text-center ${on?'bg-blue-600 text-white':'hover:bg-slate-200'}`}>{label}</button>;
- const builtRate=r2((rp.material+rp.labour+rp.plant+rp.sub)*(1+rp.oh/100)*(1+rp.profit/100));
- return <div className="h-screen flex flex-col bg-slate-300 overflow-hidden" style={{fontFamily:'Segoe UI,system-ui,sans-serif'}}>
-  <div className="bg-[#0f2a44] text-white flex items-center gap-3 px-3 py-1.5 text-sm">
-   <div className="font-bold">YorkInfra <span className="text-sky-300">QS</span></div>
-   <div className="text-slate-300 text-xs hidden md:block">Sample Residence + Commercial — Hyderabad · YI-2026-001 · Rev B</div>
-   <div className="ml-auto flex items-center gap-2 text-xs">
-    <select value={currency} onChange={e=>setCurrency(e.target.value as any)} className="text-slate-900 rounded px-1 py-0.5"><option>INR</option><option>SAR</option></select>
-    {currency==='SAR'&&<label>SAR/₹ <input type="number" step="0.001" value={fx} onChange={e=>setFx(+e.target.value)} className="w-16 text-slate-900 rounded px-1"/></label>}
-    <span className="bg-emerald-600 px-2 py-0.5 rounded font-semibold">{fmt(conv(total),currency)}</span>
-    <button onClick={save} className="bg-sky-600 px-2 py-0.5 rounded">💾 Save</button></div></div>
-  <div className="bg-slate-100 border-b border-slate-400">
-   <div className="flex gap-1 px-2 pt-1 text-xs overflow-x-auto">{['File','Takeoff','Dimension Groups','Workbook','Revisions','Bid Leveling','Carbon'].map(t=><button key={t} onClick={()=>setTab(t)} className={`px-3 py-1 rounded-t whitespace-nowrap ${tab===t?'bg-white border border-b-white border-slate-400 font-semibold text-blue-800':'hover:bg-slate-200'}`}>{t}</button>)}</div>
-   <div className="bg-white border-t border-slate-300 px-2 py-1.5 flex flex-wrap gap-x-4 gap-y-1 items-start">
-    <div className="flex gap-1 border-r pr-3">{rb('📂 Open\nDrawing',()=>document.getElementById('fileup')?.click())}{rb('💾 Save\nLocal',save)}{rb('⬇ Export\nCSV/Excel',exportCSV)}{rb('🖨 Print\nPDF',()=>window.print())}
-     <input id="fileup" type="file" accept=".pdf,.png,.jpg,.jpeg,.dxf,.ifc" className="hidden" onChange={e=>{const f=e.target.files?.[0];if(!f)return;if(f.type.startsWith('image'))setImg(URL.createObjectURL(f));setCmdLog('Imported '+f.name+' — calibrate, then measure.')}}/></div>
-    <div className="flex gap-1 border-r pr-3">{(['select','pan','calibrate','linear','area','perimeter','count','volume'] as Tool[]).map(t=>rb({select:'↖\nSelect',pan:'✋\nPan',calibrate:'📐\nCalibrate',linear:'📏\nLinear',area:'⬛\nArea',perimeter:'⬡\nPerimeter',count:'⊕\nCount',volume:'🧊\nVolume'}[t],()=>setTool(t),tool===t))}</div>
-    <div className="flex gap-1 border-r pr-3">{rb('✔ Finish\nMeasure',finish)}{rb('↩ Undo\nPoint',()=>setPts(pts.slice(0,-1)))}{rb('⊖ Void\nDeduct',()=>{if(pts.length>2)addMeas(polyArea(pts),'Void deduction',-1);setPts([])})}{rb('🔍 Zoom\nExtents',()=>{setZoom(1);setPan([0,0])})}</div>
-    <div className="flex gap-1">{rb('₹ Rate\nBuild-Up',()=>setModal(true))}{rb('⇄ Revision\nDiff',()=>setTab('Revisions'))}{rb('⚖ Bid\nLeveling',()=>setTab('Bid Leveling'))}</div>
-    <div className="ml-auto text-[11px] text-slate-600">Scale <b>{scale.toFixed(4)} m/unit</b> · Known <input type="number" value={calKnown} onChange={e=>setCalKnown(+e.target.value)} className="w-14 border rounded px-1"/> m · Zoom {(zoom*100).toFixed(0)}%</div>
-   </div></div>
-  <div className="flex-1 flex min-h-0">
-   <aside className="w-52 shrink-0 bg-slate-100 border-r border-slate-400 text-xs overflow-auto hidden lg:flex flex-col">
-    <div className="bg-slate-200 font-semibold px-2 py-1 border-b">Project Explorer</div>
-    <div className="p-2 space-y-0.5"><div>▾ 🏗 <b>YI-2026-001</b></div><div className="ml-3">▾ 📐 Drawings / Models</div>
-     {drawings.map(d=><button key={d.id} onClick={()=>setDrawing(d.id)} className={`ml-6 block w-full text-left px-1 rounded ${drawing===d.id?'bg-blue-200 font-semibold':''}`}>{d.type==='IFC'?'🧊':'📄'} {d.name} <span className="text-slate-500">Rev {d.rev}</span></button>)}
-     <div className="ml-3 pt-1">▾ 🎨 Dimension Groups</div>
-     {dgs.map(d=><button key={d.id} onClick={()=>{setSel(d.id);setTab('Takeoff')}} className={`ml-6 flex w-full items-center gap-1 px-1 rounded text-left ${sel===d.id?'bg-blue-200 font-semibold':''}`}><span className="w-3 h-3 shrink-0" style={{background:d.color}}></span>{d.code} {d.name}</button>)}
-     <button className="ml-6 text-blue-700" onClick={()=>{const id='dg'+Date.now();setDgs([...dgs,{id,code:'DG'+String(dgs.length+1).padStart(2,'0'),name:'New dimension group',color:COLORS[dgs.length%8],unit:'m²',rate:1000,waste:5,ef:10,depth:.15,meas:[]}]);setSel(id)}}>+ New Dimension Group</button>
-     <div className="ml-3 pt-1">▾ 📊 Workbook</div><div className="ml-6">BOQ — DSR/CPWD · NRM2</div><div className="ml-6">Rate Library</div>
-     <div className="ml-3 pt-1">▾ ⇄ Revisions</div><div className="ml-6">Rev A → Rev B</div></div>
-    <div className="mt-auto p-2 bg-amber-50 border-t text-[11px]">Estimate only. AI quantities need QS sign-off. Totals = deterministic code, never LLM.</div>
-   </aside>
-   <section className="flex-1 flex flex-col min-w-0">
-    {tab==='Revisions'?<div className="flex-1 bg-white p-4 overflow-auto"><h2 className="font-bold">Revision Comparison Rev A → Rev B (overlay + diff)</h2><table className="w-full text-xs mt-2"><thead className="bg-slate-200"><tr>{['Code','Item','Rev A','Rev B','Δ Qty','Δ Cost','Variance'].map(h=><th key={h} className="p-1 text-left border">{h}</th>)}</tr></thead><tbody>{lines.map((l,i)=>{const a=r2(l.qty*(i%2?.92:1.05));return<tr key={l.id} className="border"><td className="p-1">{l.code}</td><td>{l.name}</td><td>{a} {l.unit}</td><td>{l.qty} {l.unit}</td><td className={l.qty-a>=0?'text-red-600':'text-green-600'}>{r2(l.qty-a)}</td><td>{fmt(conv((l.qty-a)*l.rate),currency)}</td><td>{a?r2((l.qty-a)/a*100):0}%</td></tr>})}</tbody></table><p className="text-xs mt-2">VO log: VO-01 stair void · VO-02 window count change.</p></div>
-    :tab==='Bid Leveling'?<div className="flex-1 bg-white p-4 overflow-auto"><h2 className="font-bold">Subcontractor Bid Leveling</h2><table className="w-full text-xs mt-2"><thead className="bg-slate-200"><tr>{['Item','BOQ','Vendor A','Vendor B','Vendor C','Flag'].map(h=><th key={h} className="p-1 border text-left">{h}</th>)}</tr></thead><tbody>{lines.map((l,i)=><tr key={l.id} className="border"><td className="p-1">{l.code} {l.name}</td><td>{fmt(conv(l.amount),currency)}</td><td>{fmt(conv(l.amount*1.03),currency)}</td><td>{fmt(conv(l.amount*(i===1?.78:.97)),currency)}</td><td>{i===3?'— excluded':fmt(conv(l.amount*1.08),currency)}</td><td>{i===1?'⚠ outlier low':i===3?'⚠ gap':'✓'}</td></tr>)}</tbody></table></div>
-    :tab==='Carbon'?<div className="flex-1 bg-white p-4 overflow-auto"><h2 className="font-bold">Embodied Carbon {(carbon/1000).toFixed(1)} tCO₂e</h2>{lines.map(l=><div key={l.id} className="flex items-center gap-2 text-xs my-1"><span className="w-64 truncate">{l.code} {l.name}</span><div className="h-4 bg-emerald-500" style={{width:Math.max(4,l.carbon/carbon*480)}}></div>{l.carbon.toLocaleString()} kgCO₂e</div>)}</div>
-    :<>
-     <div className="flex bg-slate-200 text-xs border-b border-slate-400 overflow-x-auto">{drawings.map(d=><button key={d.id} onClick={()=>setDrawing(d.id)} className={`px-3 py-1 border-r whitespace-nowrap ${drawing===d.id?'bg-white font-semibold':''}`}>{d.id} Rev {d.rev}</button>)}<span className="ml-auto px-2 py-1 whitespace-nowrap">Tool <b>{tool}</b> · <b style={{color:active.color}}>{active.code}</b> · click plan, double-click finish</span></div>
-     <div className="flex-1 relative bg-[#ddd] overflow-hidden cursor-crosshair select-none min-h-[220px]"
-       onWheel={e=>setZoom(z=>Math.min(3,Math.max(.4,z*(e.deltaY<0?1.1:.9))))}
-       onMouseDown={e=>{drag.current={x:e.clientX,y:e.clientY,pan:[...pan],moved:false}}}
-       onMouseMove={e=>{if(drag.current&&(tool==='pan'||e.buttons===4||e.buttons===2)){setPan([drag.current.pan[0]+e.clientX-drag.current.x,drag.current.pan[1]+e.clientY-drag.current.y]);drag.current.moved=true}}}
-       onMouseUp={()=>setTimeout(()=>drag.current=null,0)} onClick={onCanvas} onDoubleClick={finish}>
-      <svg className="absolute inset-0 w-full h-full" viewBox="0 0 900 520" preserveAspectRatio="none" style={{transform:`translate(${pan[0]}px,${pan[1]}px) scale(${zoom})`,transformOrigin:'0 0'}}>
-       <rect width="900" height="520" fill="#f7f7f2"/>
-       {img?<image href={img} x="40" y="30" width="820" height="450" preserveAspectRatio="xMidYMid meet"/>:<>
-        <rect x="120" y="70" width="560" height="340" fill={dgs[0].color} opacity=".07"/>
-        <rect x="120" y="70" width="220" height="190" fill={dgs[2].color} opacity=".16"/>
-        <rect x="340" y="70" width="340" height="80" fill={dgs[1].color} opacity=".12"/>
-        <g stroke="#111" fill="none" strokeWidth="3"><rect x="120" y="70" width="560" height="340"/></g>
-        <g stroke="#111" fill="none" strokeWidth="1.5"><line x1="340" y1="70" x2="340" y2="260"/><line x1="120" y1="260" x2="500" y2="260"/><line x1="500" y1="260" x2="500" y2="410"/><line x1="500" y1="150" x2="680" y2="150"/></g>
-        <g fill="#fff" stroke="#111"><rect x="210" y="64" width="70" height="12"/><rect x="520" y="64" width="80" height="12"/><rect x="114" y="300" width="12" height="70"/></g>
-        <g fontSize="16" fill="#333"><text x="185" y="165">LIVING</text><text x="190" y="188" fontSize="11">5.50 × 4.75 m</text><text x="415" y="108">BEDROOM 1</text><text x="540" y="235">KITCHEN</text><text x="195" y="340">BEDROOM 2</text><text x="545" y="345">BATH</text></g>
-        <g stroke="#2563eb" fill="#2563eb" fontSize="12"><line x1="120" y1="45" x2="680" y2="45"/><text x="360" y="38">12.00 m calibration</text><line x1="95" y1="70" x2="95" y2="410"/><text x="45" y="245">8.50 m</text></g></>}
-       {marks.map((m,i)=>{const d=dgs.find(x=>x.id===m.dg);return<g key={i}><circle cx={m.x} cy={m.y} r="12" fill={d?.color||'#000'} opacity=".9"/><text x={m.x-7} y={m.y+4} fontSize="10" fill="#fff" fontWeight="bold">{m.label}</text></g>})}
-       {pts.length>0&&<g><polyline points={pts.map(p=>p.join(',')).join(' ')} fill={active.color} fillOpacity=".25" stroke={active.color} strokeWidth="2.5"/>{pts.map((p,i)=><circle key={i} cx={p[0]} cy={p[1]} r="4" fill={active.color}/>)}</g>}
-      </svg>
-      <div className="absolute bottom-2 left-2 bg-white/90 border text-[11px] px-2 py-1 rounded">Pan tool / hold-drag · wheel zoom · {pts.length} pts{pts.length>2&&tool==='area'?` · ${polyArea(pts).toFixed(2)} m²`:pts.length>1?` · ${polyLen(pts).toFixed(2)} m`:''}</div>
-     </div></>}
-    <div className="h-60 shrink-0 bg-white border-t-2 border-slate-500 flex flex-col">
-     <div className="flex flex-wrap items-center gap-2 bg-slate-200 px-2 py-1 text-xs font-semibold">📊 Workbook — Live-Linked BOQ <span className="font-normal text-slate-600">qty from Dimension Groups</span>
-      <span className="ml-auto font-normal">Prelims <input type="number" value={prelims} onChange={e=>setPrelims(+e.target.value)} className="w-12 border rounded"/>% Cont. <input type="number" value={cont} onChange={e=>setCont(+e.target.value)} className="w-12 border rounded"/>% GST/VAT <input type="number" value={gst} onChange={e=>setGst(+e.target.value)} className="w-12 border rounded"/>%</span></div>
-     <div className="overflow-auto flex-1"><table className="w-full text-xs">
-      <thead className="bg-[#0f2a44] text-white sticky top-0"><tr>{['','Code','Description','Unit','Qty linked','Waste%','Rate ₹','Amount','Carbon','Source'].map(h=><th key={h} className="p-1 text-left">{h}</th>)}</tr></thead>
-      <tbody>{lines.map(l=><tr key={l.id} onClick={()=>setSel(l.id)} className={`border-b cursor-pointer ${sel===l.id?'bg-blue-100':'hover:bg-slate-50'}`}>
-       <td className="p-1"><span className="inline-block w-3 h-3" style={{background:l.color}}></span></td><td className="font-semibold">{l.code}</td>
-       <td><input value={l.name} onChange={e=>setDgs(ds=>ds.map(d=>d.id===l.id?{...d,name:e.target.value}:d))} className="w-full bg-transparent min-w-[180px]"/></td>
-       <td>{l.unit}</td><td className="font-semibold">{l.qty.toLocaleString('en-IN')}</td>
-       <td><input type="number" value={l.waste} onChange={e=>setDgs(ds=>ds.map(d=>d.id===l.id?{...d,waste:+e.target.value}:d))} className="w-14 border rounded px-1"/></td>
-       <td><input type="number" value={l.rate} onChange={e=>setDgs(ds=>ds.map(d=>d.id===l.id?{...d,rate:+e.target.value}:d))} className="w-20 border rounded px-1"/></td>
-       <td className="font-semibold">{fmt(conv(l.amount),currency)}</td><td>{l.carbon.toLocaleString()} kg</td><td className="text-slate-500">{l.meas.length} meas · Rev B</td></tr>)}</tbody></table></div>
-     <div className="flex flex-wrap gap-x-4 px-2 py-1 bg-slate-100 border-t text-xs"><span>Subtotal <b>{fmt(conv(sub),currency)}</b></span><span>Prelims <b>{fmt(conv(pre),currency)}</b></span><span>Contingency <b>{fmt(conv(con),currency)}</b></span><span>GST <b>{fmt(conv(tax),currency)}</b></span><span>TOTAL <b className="text-blue-800 text-sm">{fmt(conv(total),currency)}</b></span><span className="ml-auto">🌱 {(carbon/1000).toFixed(1)} tCO₂e {saved}</span></div>
-    </div>
-    <div className="bg-[#111827] text-emerald-300 flex items-center gap-2 px-2 py-1 text-xs font-mono"><span>›</span>
-     <input value={cmd} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')runCmd();if(e.key==='Escape'){setPts([]);setTool('select')}}} placeholder="Command: L PL REC AA DI CO E DIM ZE Esc" className="bg-transparent outline-none w-64 placeholder:text-slate-500"/>
-     <span className="text-slate-400 truncate">{cmdLog}</span></div>
-   </section>
-   <aside className="w-56 shrink-0 bg-slate-100 border-l border-slate-400 text-xs overflow-auto hidden xl:block">
-    <div className="bg-slate-200 font-semibold px-2 py-1 border-b">Dimension Group</div>
-    <div className="p-2 space-y-2">
-     <div className="flex items-center gap-2"><span className="w-4 h-4" style={{background:active.color}}></span><b>{active.code}</b></div>
-     <input value={active.name} onChange={e=>setDgs(ds=>ds.map(d=>d.id===sel?{...d,name:e.target.value}:d))} className="w-full border rounded px-1 py-1"/>
-     <label className="block">Unit <select value={active.unit} onChange={e=>setDgs(ds=>ds.map(d=>d.id===sel?{...d,unit:e.target.value}:d))} className="border rounded"><option>m²</option><option>m³</option><option>m</option><option>nr</option><option>kg</option></select></label>
-     <label className="block">Depth (volume) <input type="number" step="0.01" value={active.depth} onChange={e=>setDgs(ds=>ds.map(d=>d.id===sel?{...d,depth:+e.target.value}:d))} className="w-20 border rounded px-1"/> m</label>
-     <button onClick={()=>setModal(true)} className="bg-blue-700 text-white px-2 py-1 rounded w-full">Rate Build-Up…</button>
-     <div className="font-semibold">Measurements ({active.meas.length})</div>
-     {active.meas.map(m=><div key={m.id} className="flex justify-between gap-1 bg-white border rounded px-1 py-0.5"><span className="truncate">{m.sign<0?'− ':''}{m.label}</span><b>{m.sign*m.qty}</b></div>)}
-     <div className="flex justify-between border-t pt-1"><span>Total</span><b>{r2(active.meas.reduce((s,m)=>s+m.sign*m.qty,0))} {active.unit}</b></div>
-     <button onClick={exportCSV} className="bg-slate-700 text-white px-2 py-1 rounded w-full">Export BOQ CSV/Excel</button>
-     <button onClick={()=>dl('YorkInfra-QS-backup.json',JSON.stringify({dgs,total,carbon},null,2),'application/json')} className="bg-slate-500 text-white px-2 py-1 rounded w-full">JSON Backup</button>
-    </div></aside>
+ useEffect(()=>{try{const s=localStorage.getItem('yorkinfra-qs');if(s){const d=JSON.parse(s);if(d.dgs)setDgs(d.dgs);setStatus('Loaded locally saved project')}}catch{}},[]);
+ const saveLocal=()=>{localStorage.setItem('yorkinfra-qs',JSON.stringify({dgs,drawings,marks,polys,scale,currency}));setStatus('Saved locally in browser ✓')};
+ const addMeas=(qty:number,label:string,sign=1,source='2D')=>{setDgs(ds=>ds.map(g=>g.id===sel?{...g,meas:[...g.meas,{id:'m'+Date.now(),label,qty:r2(Math.abs(qty)),sign,drawing:activeDraw,rev:'B',source}]}:g));setStatus(`${label}: ${r2(qty)} ${selDG.unit} → ${selDG.code} (BOQ updated live)`)};
+ const polyArea=(p:[number,number][])=>{let a=0;for(let i=0;i<p.length;i++){const[x1,y1]=p[i],[x2,y2]=p[(i+1)%p.length];a+=x1*y2-x2*y1}return Math.abs(a/2)};
+ const polyLen=(p:[number,number][],closed=false)=>{let l=0;const n=closed?p.length:p.length-1;for(let i=0;i<n;i++){const a=p[i],b=p[(i+1)%p.length];l+=Math.hypot(b[0]-a[0],b[1]-a[1])}return l};
+ const finish=()=>{if(pts.length<2)return;
+  if(tool==='calibrate'){const d=polyLen(pts);if(d>0){setScale(known/d);setStatus(`Calibrated: ${known} m over ${r2(d)} units → scale ${r2(known/d*10000)/10000} m/unit ✓`)}}
+  else if(tool==='linear')addMeas(polyLen(pts)*scale,`Linear ${selDG.code}`);
+  else if(tool==='perimeter')addMeas(polyLen(pts,true)*scale,`Perimeter ${selDG.code}`);
+  else if(tool==='area'||tool==='void'){const a=polyArea(pts)*scale*scale;setPolys(ps=>[...ps,{dg:sel,pts}]);addMeas(a,tool==='void'?'Void/deduction':'Area',tool==='void'?-1:1)}
+  else if(tool==='volume'){const a=polyArea(pts)*scale*scale;setPolys(ps=>[...ps,{dg:sel,pts}]);addMeas(a*(selDG.depth||0.15),`Volume area×${selDG.depth||0.15}m`)}
+  setPts([])};
+ const svgPoint=(e:any):[number,number]=>{const r=svgRef.current!.getBoundingClientRect();return[((e.clientX-r.left)/r.width*800-pan.x)/zoom,((e.clientY-r.top)/r.height*460-pan.y)/zoom]};
+ const onCanvas=(e:any)=>{if(tool==='pan'||tool==='select')return;const p=svgPoint(e);
+  if(tool==='count'){setMarks(m=>[...m,{x:p[0],y:p[1],dg:sel,label:selDG.code}]);addMeas(1,`Count ${selDG.code}`);return}
+  setPts(ps=>[...ps,p])};
+ const runCmd=(raw:string)=>{const c=raw.trim().toUpperCase();setCmd('');
+  const map:any={L:'linear',PL:'perimeter',REC:'area',C:'area',AA:'area',DI:'linear',DIM:'linear',CO:'count',E:'select',ZE:'pan',ESC:'select',O:'linear',TR:'select',EX:'linear',M:'pan',MI:'area',RO:'select',SC:'calibrate',H:'area',LA:'select',UN:'calibrate',V:'volume'};
+  if(c==='ESC'||c===''){setPts([]);setTool('select');setStatus('ESC — cancelled');return}
+  if(c==='ZE'){setZoom(1);setPan({x:0,y:0});setStatus('Zoom Extents');return}
+  if(map[c]){setTool(map[c]);setStatus(`Command ${c} → ${map[c]} tool`)}else setStatus(`Unknown command ${c} — try L PL REC AA DI CO E DIM ZE Esc`)};
+ const download=(name:string,content:string,type='text/csv')=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click()};
+ const exportCSV=()=>download('yorkinfra-boq.csv','Code,Description,Unit,Qty,Waste%,Rate,Amount,Carbon kgCO2e\n'+lines.map(l=>[l.g.code,`"${l.g.name}"`,l.g.unit,l.billed,l.g.waste,l.g.rate,l.amount,l.carbon].join(',')).join('\n')+`\n,,,,,,Subtotal,${subtotal}\n,,,,,,TOTAL,${total}`);
+ const exportExcel=()=>{const rows=lines.map((l,i)=>`<Row><Cell><Data ss:Type="String">${l.g.code}</Data></Cell><Cell><Data ss:Type="String">${l.g.name}</Data></Cell><Cell><Data ss:Type="Number">${l.billed}</Data></Cell><Cell><Data ss:Type="Number">${l.g.rate}</Data></Cell><Cell ss:Formula="=RC[-2]*RC[-1]"><Data ss:Type="Number">${l.amount}</Data></Cell></Row>`).join('');
+  download('yorkinfra-boq.xls',`<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="BOQ"><Table><Row><Cell><Data ss:Type="String">Code</Data></Cell><Cell><Data ss:Type="String">Description</Data></Cell><Cell><Data ss:Type="String">Qty</Data></Cell><Cell><Data ss:Type="String">Rate</Data></Cell><Cell><Data ss:Type="String">Amount (live formula)</Data></Cell></Row>${rows}</Table></Worksheet></Workbook>`,'application/vnd.ms-excel');setStatus('Excel exported with live formulas ✓')};
+ const importIfcQty=()=>{const byType:any={};ifcEls.forEach(e=>{if(e.quantity!=null){const k=e.type;byType[k]=byType[k]||{qty:0,unit:e.unit||'nr',name:e.name};byType[k].qty=r2(byType[k].qty+e.quantity)}});
+  setDgs(ds=>{let out=[...ds];Object.entries(byType).forEach(([type,v]:any,i)=>{const code='IFC'+(i+1);const ex=out.find(g=>g.code===code);const meas={id:'ifc'+Date.now()+i,label:`IFC ${type} import (QS confirm)`,qty:v.qty,sign:1,drawing:'M-301',rev:'B',source:'3D'};
+   if(ex)out=out.map(g=>g.code===code?{...g,meas:[...g.meas,meas]}:g);else out.push({id:'ifc'+i,code,name:`${type} — ${v.name}`,color:COLORS[(out.length)%COLORS.length],unit:v.unit,rate:5000,waste:0,ef:100,depth:0,visible:true,meas:[meas]})});return out});
+  setStatus('IFC quantities imported to BOQ dimension groups ✓ (confirm rates)')};
+ const onFile=async(f:File)=>{const ext=f.name.split('.').pop()?.toLowerCase();
+  setDrawings(ds=>[...ds,{id:f.name.slice(0,18),name:f.name,rev:'B',type:(ext||'').toUpperCase()}]);setActiveDraw(f.name.slice(0,18));
+  if(['png','jpg','jpeg','webp'].includes(ext||'')){setBgImage(URL.createObjectURL(f));setView('2d');setStatus(`Image drawing imported: ${f.name} — calibrate scale, then measure`)}
+  else if(ext==='pdf'){setView('2d');setStatus('Rendering PDF page 1…');
+   try{const pdfjs:any=await import('pdfjs-dist');pdfjs.GlobalWorkerOptions.workerSrc=`https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs`;
+    const doc=await pdfjs.getDocument({data:await f.arrayBuffer()}).promise;const page=await doc.getPage(1);const vp=page.getViewport({scale:2});
+    const cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;await page.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;
+    setBgImage(cv.toDataURL('image/png'));setPdfInfo(`${f.name}: ${doc.numPages} page(s), page 1 rendered`);setStatus(`PDF imported & rendered: ${f.name} (${doc.numPages} pages) — calibrate, then measure`)}
+   catch(err){setBgImage(URL.createObjectURL(f));setPdfInfo(f.name);setStatus('PDF registered; render failed in this browser — export page as PNG to measure')}}
+  else if(ext==='dxf'){const ents=parseDxf(await f.text());setDxfEnts(ents);setBgImage('');setView('2d');setStatus(`DXF imported: ${ents.length} entities rendered (LINE/LWPOLYLINE/CIRCLE/TEXT/ARC)`)}
+  else if(ext==='ifc'){const els=parseIfc(await f.text()).map((e:any,i:number)=>({...e,storey:'—',material:'—',quantity:e.quantity??1,unit:'nr',x:(i%6)*1.8,z:Math.floor(i/6)*1.8,w:1.2,h:3,d:.3}));
+   if(els.length){setIfcEls(els);setIfcSel(els[0])}setView('3d');setTab('3D / IFC');setStatus(`IFC imported: ${els.length} elements in 3D viewer — select, then Import Quantities to BOQ`)}
+  else setStatus(`Registered ${f.name} (DWG: export DXF/PDF from AutoCAD to measure here)`)};
+ const dxfBounds=useMemo(()=>{let ptsAll:number[][]=[];dxfEnts.forEach(e=>(e.points||[]).forEach((p:any)=>ptsAll.push(p)));if(!ptsAll.length)return null;
+  const xs=ptsAll.map(p=>p[0]),ys=ptsAll.map(p=>p[1]);return{minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)}},[dxfEnts]);
+ const dxfXY=(p:number[])=>{if(!dxfBounds)return[0,0];const sx=720/Math.max(1,dxfBounds.maxX-dxfBounds.minX),sy=380/Math.max(1,dxfBounds.maxY-dxfBounds.minY),s=Math.min(sx,sy);return[40+(p[0]-dxfBounds.minX)*s,420-(p[1]-dxfBounds.minY)*s]};
+ const revA:any={DG01:22.1,DG02:15.6,DG03:88.2,DG04:5,DG05:8,DG06:190};
+ const btn='px-2 py-1 rounded border bg-white hover:bg-blue-50 text-[12px] whitespace-nowrap';
+ const toolBtn=(t:Tool,label:string)=><button key={t} onClick={()=>setTool(t)} className={btn+(tool===t?' !bg-blue-600 text-white':'')}>{label}</button>;
+ return <div className="min-h-screen bg-slate-200 text-slate-900 text-[13px]">
+  <header className="bg-slate-900 text-white px-3 py-2 flex flex-wrap gap-3 items-center">
+   <b className="text-[15px]">YorkInfra QS</b><span>Sample Residence + Commercial — Hyderabad · YI-2026-001 · Rev B</span>
+   <span className="ml-auto flex gap-2 items-center">
+    <select aria-label="Currency" value={currency} onChange={e=>setCurrency(e.target.value)} className="text-black rounded px-1"><option>INR</option><option>SAR</option><option>AED</option><option>USD</option></select>
+    {currency!=='INR'&&<label>FX <input type="number" step="0.001" value={fx} onChange={e=>setFx(+e.target.value)} className="w-20 text-black rounded px-1"/></label>}
+    <b>Total {fmt(conv(total),currency)}</b><button className={btn} onClick={saveLocal}>💾 Save Local</button></span>
+  </header>
+  <nav className="bg-slate-100 border-b px-2 pt-1 flex gap-1 flex-wrap" aria-label="Ribbon tabs">
+   {['File','Takeoff','Dimension Groups','Workbook','3D / IFC','Revisions','Bid Leveling','Carbon'].map(t=><button key={t} onClick={()=>{setTab(t);if(t==='3D / IFC')setView('3d');if(t==='Takeoff')setView('2d');if(t==='Revisions')setView('overlay')}} className={'px-3 py-1 rounded-t border '+(tab===t?'bg-white font-bold border-b-white':'bg-slate-200')}>{t}</button>)}
+  </nav>
+  <div className="bg-white border-b px-2 py-2 flex gap-1 flex-wrap items-center" aria-label="Ribbon tools">
+   <input ref={fileRef} type="file" accept=".pdf,.dxf,.ifc,.png,.jpg,.jpeg,.webp,.dwg" className="hidden" onChange={e=>e.target.files?.[0]&&onFile(e.target.files[0])}/>
+   <button className={btn} onClick={()=>fileRef.current?.click()}>📂 Open Drawing (PDF/DXF/IFC/Image)</button>
+   <button className={btn} onClick={exportCSV}>Export CSV</button><button className={btn} onClick={exportExcel}>Export Excel</button>
+   <button className={btn} onClick={()=>window.print()}>🖨 Print / PDF</button>
+   <span className="w-px h-6 bg-slate-300 mx-1"/>
+   {toolBtn('select','Select')}{toolBtn('pan','✋ Pan')}{toolBtn('calibrate','📐 Calibrate')}{toolBtn('linear','Linear')}{toolBtn('area','Area')}{toolBtn('perimeter','Perimeter')}{toolBtn('count','Count')}{toolBtn('volume','Volume')}{toolBtn('void','Void Deduct')}
+   <button className={btn} onClick={finish}>✓ Finish Measure</button><button className={btn} onClick={()=>setPts(p=>p.slice(0,-1))}>Undo Point</button>
+   <button className={btn} onClick={()=>{setZoom(1);setPan({x:0,y:0})}}>Zoom Extents</button>
+   <span className="w-px h-6 bg-slate-300 mx-1"/>
+   <button className={btn} onClick={()=>setView('2d')}>2D Takeoff</button>
+   <button className={btn+(view==='3d'?' !bg-blue-600 text-white':'')} onClick={()=>{setView('3d');setTab('3D / IFC')}}>🧊 3D IFC Viewer</button>
+   <button className={btn+(view==='overlay'?' !bg-blue-600 text-white':'')} onClick={()=>setView('overlay')}>Overlay Compare</button>
+   <button className={btn} onClick={()=>setModal('rate')}>Rate Build-Up</button>
+   <span className="text-slate-600">Scale {scale.toFixed(4)} m/unit · Known <input type="number" value={known} onChange={e=>setKnown(+e.target.value)} className="w-14 border rounded px-1"/> m · Zoom {Math.round(zoom*100)}%</span>
   </div>
-  {modal&&<div className="fixed inset-0 bg-black/50 grid place-items-center z-50" onClick={()=>setModal(false)}><div className="bg-white rounded shadow-xl w-96 max-w-[92vw] p-4 text-sm" onClick={e=>e.stopPropagation()}>
-   <h3 className="font-bold">Rate Build-Up — {active.code}</h3>
-   {(['material','labour','plant','sub','oh','profit'] as const).map(k=><label key={k} className="flex justify-between my-1 capitalize">{k==='oh'?'Overhead %':k==='profit'?'Profit %':k==='sub'?'Subcontract':k}<input type="number" value={rp[k]} onChange={e=>setRp({...rp,[k]:+e.target.value})} className="border rounded w-28 px-1"/></label>)}
-   <p className="font-semibold mt-2">Built-up: {fmt(builtRate)} / {active.unit}</p>
-   <div className="flex gap-2 mt-3"><button className="bg-blue-700 text-white px-3 py-1 rounded" onClick={()=>{setDgs(ds=>ds.map(d=>d.id===sel?{...d,rate:builtRate}:d));setModal(false)}}>Apply</button><button className="border px-3 py-1 rounded" onClick={()=>setModal(false)}>Cancel</button></div>
-  </div></div>}
- </div>}
+  <div className="px-2 py-1 bg-amber-50 border-b text-[12px]">Estimate only. AI-assisted quantities need QS human sign-off. Deterministic engine computes totals — never LLM. · <b>{status}</b>{pdfInfo&&<> · {pdfInfo}</>}</div>
+  <div className="flex gap-2 p-2 items-start">
+   <aside className="w-56 shrink-0 bg-white border rounded p-2" aria-label="Project Explorer">
+    <b>Project Explorer</b>
+    <div className="mt-2 font-semibold">📁 Drawings / Models</div>
+    {drawings.map(d=><button key={d.id+d.name} onClick={()=>{setActiveDraw(d.id);setView(d.type==='IFC'?'3d':'2d')}} className={'block w-full text-left px-2 py-1 rounded '+(activeDraw===d.id?'bg-blue-100 font-semibold':'hover:bg-slate-100')}>{d.type==='IFC'?'🧊':'📄'} {d.name} <span className="text-slate-500">Rev {d.rev} · {d.type}</span></button>)}
+    <div className="mt-3 font-semibold">🎨 Dimension Groups</div>
+    {dgs.map(g=><div key={g.id} className={'flex items-center gap-1 px-1 py-1 rounded '+(sel===g.id?'bg-blue-100':'')}>
+      <input type="checkbox" checked={g.visible} onChange={()=>setDgs(ds=>ds.map(x=>x.id===g.id?{...x,visible:!x.visible}:x))} aria-label={'Show '+g.code}/>
+      <span style={{background:g.color}} className="w-3 h-3 rounded-sm inline-block"/>
+      <button className="text-left flex-1" onClick={()=>setSel(g.id)}><b>{g.code}</b> {g.name}<br/><span className="text-slate-500">{dgQty(g)} {g.unit} · {g.meas.length} meas.</span></button></div>)}
+    <button className={btn+' mt-2 w-full'} onClick={()=>{const n=dgs.length+1;const g:DG={id:'dg'+Date.now(),code:'DG'+String(n).padStart(2,'0'),name:'New dimension group',color:COLORS[n%COLORS.length],unit:'m²',rate:1000,waste:0,ef:10,depth:.15,visible:true,meas:[]};setDgs([...dgs,g]);setSel(g.id)}}>+ New Dimension Group</button>
+    <div className="mt-3 font-semibold">📊 Workbook</div><div className="px-2">Live BOQ · {lines.length} items<br/>Total {fmt(conv(total),currency)}</div>
+    <div className="mt-2 font-semibold">🔀 Revisions</div><div className="px-2">Rev A → Rev B<br/><button className={btn} onClick={()=>setView('overlay')}>Overlay / Diff</button></div>
+    <div className="mt-2 font-semibold">🧊 3D Models</div><button className={btn+' w-full'} onClick={()=>setView('3d')}>Model.ifc — {ifcEls.length} elements</button>
+   </aside>
+   <main className="flex-1 min-w-0">
+    <div className="flex gap-1 flex-wrap mb-1">{drawings.map(d=><button key={d.id} onClick={()=>{setActiveDraw(d.id);setView(d.type==='IFC'?'3d':'2d')}} className={btn+(activeDraw===d.id?' !bg-slate-800 text-white':'')}>{d.id} Rev {d.rev}</button>)}
+     <span className="ml-2 text-slate-700">Tool <b>{tool}</b> · {selDG.code} · click plan, Finish/double-click to complete · hold-drag pan · wheel zoom</span></div>
+    {view==='3d'?<section className="bg-white border rounded p-2" aria-label="3D IFC viewer panel">
+      <div className="flex flex-wrap gap-2 items-center"><b className="text-[14px]">🧊 Interactive 3D IFC Viewer</b><span>Drag = orbit · Wheel = zoom · Click element = select</span>
+      <button className={btn+' ml-auto'} onClick={()=>fileRef.current?.click()}>Open .IFC</button>
+      <button className={btn+' !bg-green-600 text-white'} onClick={importIfcQty}>⬇ Import IFC Quantities to BOQ</button></div>
+      <IfcViewer elements={ifcEls} selectedId={ifcSel?.globalId} onSelect={setIfcSel}/>
+      <div className="overflow-auto max-h-56 border rounded"><table className="w-full"><thead className="bg-slate-100"><tr>{['Type','Name','GlobalId','Storey','Material','Quantity','Unit'].map(h=><th key={h} className="text-left px-2 py-1">{h}</th>)}</tr></thead>
+      <tbody>{ifcEls.map((e:any)=><tr key={e.globalId} onClick={()=>setIfcSel(e)} className={'cursor-pointer border-t '+(ifcSel?.globalId===e.globalId?'bg-amber-100':'hover:bg-slate-50')}><td className="px-2">{e.type}</td><td className="px-2">{e.name}</td><td className="px-2 font-mono text-[11px]">{e.globalId}</td><td className="px-2">{e.storey||'—'}</td><td className="px-2">{e.material||'—'}</td><td className="px-2">{e.quantity}</td><td className="px-2">{e.unit}</td></tr>)}</tbody></table></div>
+      {ifcSel&&<p className="mt-1">Selected: <b>{ifcSel.type} {ifcSel.name}</b> · GlobalId {ifcSel.globalId} · {ifcSel.quantity} {ifcSel.unit} · source 3D · QS confirm before BOQ</p>}
+     </section>
+    :<section className="bg-white border rounded overflow-hidden" aria-label="2D drawing canvas">
+      <svg ref={svgRef} viewBox="0 0 800 460" className="w-full block bg-[#f7f5ef]" style={{cursor:tool==='pan'?'grab':'crosshair',touchAction:'none'}}
+       onClick={onCanvas} onDoubleClick={finish}
+       onWheel={e=>setZoom(z=>Math.min(4,Math.max(.4,z-e.deltaY*0.001)))}
+       onPointerDown={e=>{dragRef.current={x:e.clientX,y:e.clientY,pan:{...pan},active:tool==='pan'||e.button===1||e.button===2}}}
+       onPointerMove={e=>{if(dragRef.current?.active)setPan({x:dragRef.current.pan.x+(e.clientX-dragRef.current.x),y:dragRef.current.pan.y+(e.clientY-dragRef.current.y)})}}
+       onPointerUp={()=>dragRef.current=null} onContextMenu={e=>e.preventDefault()}>
+       <g transform={`translate(${pan.x},${pan.y}) scale(${zoom})`}>
+        {bgImage?<image href={bgImage} x={40} y={30} width={720} height={400} preserveAspectRatio="xMidYMid meet"/>:
+        dxfEnts.length?<g stroke="#334155" fill="none">{dxfEnts.map((e:any,i:number)=>e.type==='CIRCLE'&&e.points?.[0]?<circle key={i} cx={dxfXY(e.points[0])[0]} cy={dxfXY(e.points[0])[1]} r={Math.max(3,(e.radius||1)*4)}/>:e.type==='TEXT'?<text key={i} x={dxfXY(e.points?.[0]||[0,0])[0]} y={dxfXY(e.points?.[0]||[0,0])[1]} fontSize={11} fill="#334155" stroke="none">{e.texts?.[0]}</text>:<polyline key={i} points={(e.points||[]).map((p:any)=>dxfXY(p).join(',')).join(' ')}/>)}</g>:
+        <g>
+         <rect x={90} y={70} width={620} height={320} fill="white" stroke="#111" strokeWidth={3}/>
+         <line x1={430} y1={70} x2={430} y2={390} stroke="#111" strokeWidth={2}/><line x1={90} y1={300} x2={430} y2={300} stroke="#111"/><line x1={430} y1={230} x2={710} y2={230} stroke="#111"/>
+         <text x={150} y={180} fontSize={16}>LIVING 5.50 × 4.75 m</text><text x={480} y={150} fontSize={15}>BEDROOM 1</text><text x={480} y={310} fontSize={15}>BEDROOM 2</text>
+         <text x={150} y={350} fontSize={14}>KITCHEN</text><text x={330} y={350} fontSize={14}>BATH</text>
+         <text x={90} y={55} fontSize={13}>12.00 m</text><line x1={90} y1={62} x2={710} y2={62} stroke="#2563eb"/>
+         <text x={720} y={230} fontSize={13}>8.50 m</text>
+         {view==='overlay'&&<g opacity={overlayOpacity}><rect x={110} y={90} width={580} height={280} fill="none" stroke="#e11d48" strokeWidth={3} strokeDasharray="8 5"/><text x={120} y={85} fill="#e11d48" fontSize={14}>Rev A overlay (red dashed) vs Rev B (black)</text></g>}
+        </g>}
+        {polys.filter(p=>dgs.find(g=>g.id===p.dg)?.visible).map((p:any,i:number)=><polygon key={i} points={p.pts.map((q:any)=>q.join(',')).join(' ')} fill={(dgs.find(g=>g.id===p.dg)?.color||'#999')+'44'} stroke={dgs.find(g=>g.id===p.dg)?.color} strokeWidth={2}/>)}
+        {marks.filter(m=>dgs.find(g=>g.id===m.dg)?.visible).map((m:any,i:number)=><g key={i}><circle cx={m.x} cy={m.y} r={11} fill={dgs.find(g=>g.id===m.dg)?.color}/><text x={m.x-8} y={m.y+4} fontSize={9} fill="white">{m.label}</text></g>)}
+        {pts.length>0&&<g><polyline points={pts.map(q=>q.join(',')).join(' ')} fill={selDG.color+'33'} stroke={selDG.color} strokeWidth={2}/>{pts.map((q,i)=><circle key={i} cx={q[0]} cy={q[1]} r={4} fill={selDG.color}/>)}</g>}
+       </g>
+      </svg>
+      {view==='overlay'&&<div className="p-2 flex gap-3 items-center flex-wrap"><b>Drawing Overlay Comparison</b><label>Rev A opacity <input type="range" min={0} max={1} step={0.05} value={overlayOpacity} onChange={e=>setOverlayOpacity(+e.target.value)}/></label>
+       <span>Red dashed = Rev A · Black = Rev B · changed slab void / wall lengths highlighted in Revision Diff below</span></div>}
+     </section>}
+    <section className="bg-white border rounded mt-2 p-2" aria-label="Workbook">
+     <div className="flex flex-wrap gap-3 items-center"><b>Workbook — Live-Linked BOQ</b><span className="text-slate-600">qty from Dimension Groups (2D + 3D IFC)</span>
+      <label className="ml-auto">Prelims % <input type="number" value={prelims} onChange={e=>setPrelims(+e.target.value)} className="w-14 border rounded px-1"/></label>
+      <label>Cont. % <input type="number" value={cont} onChange={e=>setCont(+e.target.value)} className="w-14 border rounded px-1"/></label>
+      <label>GST/VAT % <input type="number" value={gst} onChange={e=>setGst(+e.target.value)} className="w-14 border rounded px-1"/></label></div>
+     <div className="overflow-auto"><table className="w-full mt-1"><thead className="bg-slate-800 text-white"><tr>{['Code','Description','Unit','Linked Qty','Waste %','Billed Qty','Rate','Amount','Carbon','Source'].map(h=><th key={h} className="text-left px-2 py-1">{h}</th>)}</tr></thead>
+     <tbody>{lines.map(l=><tr key={l.g.id} onClick={()=>setSel(l.g.id)} className={'border-t cursor-pointer '+(sel===l.g.id?'bg-blue-50':'')}>
+       <td className="px-2"><span style={{background:l.g.color}} className="inline-block w-2.5 h-2.5 rounded-sm mr-1"/><b>{l.g.code}</b></td>
+       <td className="px-2"><input value={l.g.name} onClick={e=>e.stopPropagation()} onChange={e=>setDgs(ds=>ds.map(g=>g.id===l.g.id?{...g,name:e.target.value}:g))} className="w-56 border rounded px-1"/></td>
+       <td className="px-2">{l.g.unit}</td><td className="px-2">{l.q}</td>
+       <td className="px-2"><input type="number" value={l.g.waste} onClick={e=>e.stopPropagation()} onChange={e=>setDgs(ds=>ds.map(g=>g.id===l.g.id?{...g,waste:+e.target.value}:g))} className="w-14 border rounded px-1"/></td>
+       <td className="px-2">{l.billed}</td>
+       <td className="px-2"><input type="number" value={l.g.rate} onClick={e=>e.stopPropagation()} onChange={e=>setDgs(ds=>ds.map(g=>g.id===l.g.id?{...g,rate:+e.target.value}:g))} className="w-20 border rounded px-1"/></td>
+       <td className="px-2 font-semibold">{fmt(conv(l.amount),currency)}</td><td className="px-2">{l.carbon} kg</td>
+       <td className="px-2">{[...new Set(l.g.meas.map(m=>m.source||'2D'))].join('+')||'—'}</td></tr>)}</tbody></table></div>
+     <div className="text-right mt-1">Subtotal {fmt(conv(subtotal),currency)} · Prelims {fmt(conv(prelimAmt),currency)} · Contingency {fmt(conv(contAmt),currency)} · GST/VAT {fmt(conv(gstAmt),currency)} · <b>TOTAL {fmt(conv(total),currency)}</b> · {(carbonTotal/1000).toFixed(1)} tCO₂e</div>
+    </section>
+    {(tab==='Revisions'||view==='overlay')&&<section className="bg-white border rounded mt-2 p-2" aria-label="Revision diff">
+     <b>Revision Diff Rev A → Rev B + VO Log</b>
+     <table className="w-full mt-1"><thead className="bg-slate-100"><tr>{['Code','Rev A Qty','Rev B Qty','Δ Qty','Δ Cost','Variance'].map(h=><th key={h} className="text-left px-2">{h}</th>)}</tr></thead>
+     <tbody>{lines.map(l=>{const a=revA[l.g.code]??l.q,d=r2(l.q-a);return <tr key={l.g.id} className="border-t"><td className="px-2">{l.g.code}</td><td className="px-2">{a}</td><td className="px-2">{l.q}</td><td className="px-2">{d>0?'+':''}{d}</td><td className="px-2">{fmt(conv(r2(d*l.g.rate)),currency)}</td><td className="px-2">{a?r2(d/a*100):0}%</td></tr>})}</tbody></table>
+     <div className="mt-2">{voLog.map(v=><div key={v.id}>{v.id}: {v.desc} — {fmt(conv(v.amount),currency)} ({v.status})</div>)}
+     <button className={btn} onClick={()=>setVoLog([...voLog,{id:'VO-'+String(voLog.length+1).padStart(2,'0'),desc:'Revision delta logged',amount:r2(lines.reduce((s,l)=>s+(l.q-(revA[l.g.code]??l.q))*l.g.rate,0)),status:'Logged'}])}>+ Log VO from diff</button></div></section>}
+    {tab==='Bid Leveling'&&<section className="bg-white border rounded mt-2 p-2" aria-label="Bid leveling">
+     <b>Subcontractor Bid Leveling Matrix</b> <span className="text-slate-600">gaps = 0/missing · outlier = &gt;25% above lowest</span>
+     <table className="w-full mt-1"><thead className="bg-slate-100"><tr>{['Vendor','Item','Rate','Flag'].map(h=><th key={h} className="text-left px-2">{h}</th>)}</tr></thead>
+     <tbody>{bids.map((b,i)=>{const low=Math.min(...bids.filter(x=>x.dg===b.dg&&x.rate>0).map(x=>x.rate));const flag=!b.rate?'⚠ GAP':b.rate>low*1.25?'⚠ OUTLIER':b.rate===low?'★ Lowest':'';return <tr key={i} className="border-t"><td className="px-2">{b.vendor}</td><td className="px-2">{b.dg}</td><td className="px-2"><input type="number" value={b.rate} onChange={e=>setBids(bs=>bs.map((x,j)=>j===i?{...x,rate:+e.target.value}:x))} className="w-24 border rounded px-1"/></td><td className="px-2">{flag}</td></tr>})}</tbody></table>
+     <label className={btn+' inline-block mt-2 cursor-pointer'}>Import vendor CSV<input type="file" accept=".csv" className="hidden" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;const rows=(await f.text()).trim().split(/\r?\n/).slice(1).map(r=>{const[v,d,rate]=r.split(',');return{vendor:v,dg:d,rate:+rate||0}});setBids(rows);setStatus('Vendor bids imported ✓')}}/></label></section>}
+    {tab==='Carbon'&&<section className="bg-white border rounded mt-2 p-2" aria-label="Carbon"><b>Embodied Carbon</b> — total {(carbonTotal/1000).toFixed(1)} tCO₂e
+     {lines.map(l=><div key={l.g.id} className="flex gap-2 items-center mt-1"><span className="w-40">{l.g.code} {l.g.name}</span><span className="bg-green-600 h-4 inline-block" style={{width:Math.max(4,l.carbon/Math.max(1,carbonTotal)*400)}}/><span>{l.carbon} kgCO₂e</span></div>)}</section>}
+   </main>
+   <aside className="w-64 shrink-0 bg-white border rounded p-2" aria-label="Dimension group properties">
+    <b>Dimension Group Properties</b>
+    <div className="mt-2 space-y-2">
+     <div><span style={{background:selDG.color}} className="inline-block w-3 h-3 rounded-sm mr-1"/><b>{selDG.code}</b> {selDG.name}</div>
+     <label className="block">Unit <select value={selDG.unit} onChange={e=>setDgs(ds=>ds.map(g=>g.id===sel?{...g,unit:e.target.value}:g))} className="border rounded"><option>m</option><option>m²</option><option>m³</option><option>nr</option><option>kg</option></select></label>
+     <label className="block">Depth/thickness (m, volume) <input type="number" step="0.01" value={selDG.depth} onChange={e=>setDgs(ds=>ds.map(g=>g.id===sel?{...g,depth:+e.target.value}:g))} className="w-20 border rounded px-1"/></label>
+     <div>Group total: <b>{dgQty(selDG)} {selDG.unit}</b></div>
+     <b>Measurements</b>
+     {selDG.meas.map(m=><div key={m.id} className="flex justify-between gap-1 border-t py-1"><span>{m.sign<0?'−':'+'} {m.label}<br/><span className="text-slate-500">{m.drawing} Rev {m.rev} · {m.source||'2D'}</span></span><span>{m.qty}<button className="ml-1 text-red-600" aria-label="Delete measurement" onClick={()=>setDgs(ds=>ds.map(g=>g.id===sel?{...g,meas:g.meas.filter(x=>x.id!==m.id)}:g))}>✕</button></span></div>)}
+     <button className={btn+' w-full'} onClick={()=>setModal('rate')}>Rate Analysis / Build-Up</button>
+     <button className={btn+' w-full'} onClick={()=>{setView('3d')}}>Open 3D IFC Viewer</button>
+     <div className="text-slate-600">Audit: source 2D/3D/manual, drawing, rev, QS sign-off required for AI/IFC quantities.</div>
+    </div>
+   </aside>
+  </div>
+  <footer className="sticky bottom-0 bg-slate-900 text-white px-3 py-2 flex gap-2 items-center">
+   <label>Command:</label><input value={cmd} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')runCmd(cmd);if(e.key==='Escape')runCmd('ESC')}} placeholder="L PL REC AA DI CO E DIM ZE Esc — Enter" className="flex-1 text-black rounded px-2 py-1"/>
+   <span>{status}</span>
+  </footer>
+  {modal==='rate'&&<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" role="dialog" aria-label="Rate build-up">
+   <div className="bg-white rounded p-4 w-[420px] max-w-[92vw]"><b>Rate Analysis — {selDG.code} {selDG.name}</b>
+    {(['material','labour','plant','subcontract','overhead','profit'] as const).map(k=><label key={k} className="flex justify-between mt-2 capitalize">{k}{k==='overhead'||k==='profit'?' %':''}<input type="number" value={(rateParts as any)[k]} onChange={e=>setRateParts({...rateParts,[k]:+e.target.value})} className="w-28 border rounded px-1"/></label>)}
+    <p className="mt-3">Built-up rate: <b>{fmt(r2((rateParts.material+rateParts.labour+rateParts.plant+rateParts.subcontract)*(1+rateParts.overhead/100)*(1+rateParts.profit/100)))}</b> / {selDG.unit}</p>
+    <div className="flex gap-2 mt-3"><button className={btn+' !bg-blue-600 text-white'} onClick={()=>{const r=r2((rateParts.material+rateParts.labour+rateParts.plant+rateParts.subcontract)*(1+rateParts.overhead/100)*(1+rateParts.profit/100));setDgs(ds=>ds.map(g=>g.id===sel?{...g,rate:r}:g));setModal('');setStatus(`Rate build-up applied to ${selDG.code}: ${fmt(r)}`)}}>Apply to BOQ</button>
+    <button className={btn} onClick={()=>setModal('')}>Close</button></div></div></div>}
+ </div>;
+}
