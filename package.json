@@ -1,32 +1,14 @@
 {
-  "name": "yorkinfra-qs",
-  "version": "0.1.0",
+  "name": "york-qs",
+  "version": "0.3.0",
   "private": true,
+  "description": "An offline drawing takeoff and bill of quantities workbench",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint",
-    "test": "node --test tests/*.test.mjs",
-    "typecheck": "tsc --noEmit",
-    "build:pages": "bash scripts/build-pages.sh"
+    "test": "node --test tests/*.test.cjs",
+    "build": "node scripts/bundle.cjs",
+    "sample": "node scripts/ifc-sample.cjs"
   },
-  "dependencies": {
-    "@tanstack/react-table": "^8.20.0",
-    "next": "^15.0.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "three": "^0.170.0",
-    "zod": "^3.23.0",
-    "zustand": "^5.0.0"
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@types/react": "^19.0.0",
-    "@types/three": "^0.188.0",
-    "autoprefixer": "^10.4.0",
-    "postcss": "^8.4.0",
-    "tailwindcss": "^3.4.0",
-    "typescript": "^5.6.0"
+  "engines": {
+    "node": ">=20"
   }
 }
