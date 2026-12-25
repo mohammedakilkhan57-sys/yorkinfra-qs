@@ -1,5 +1,29 @@
 # YorkInfra QS
-Open-source CostX-style 2D/3D quantity takeoff, live-linked BOQ workbook, revision diffing, bid leveling and embodied carbon. Estimate only — QS sign-off required; AI extraction never computes final totals.
+Open-source, CostX-style (no CostX branding/assets) 2D/3D quantity takeoff, dimension groups, live-linked BOQ workbook, revision diffing, subcontractor bid leveling and embodied carbon. Estimate only — QS sign-off required; AI extraction never computes final totals, all math is deterministic code.
+
+Repo: https://github.com/mohammedakilkhan57-sys/yorkinfra-qs
+Live Muse Space MVP: YorkInfra QS (separate hosted copy).
+
+## Feature status
+| Feature | Status | Where |
+|---|---|---|
+| PDF and image drawing import | ✅ | `src/lib/importers/drawing.mjs` (register + normalized markup; pdf.js render to wire) |
+| Basic AutoCAD DXF import | ✅ | `src/lib/importers/dxf.mjs` (LINE/LWPOLYLINE/CIRCLE/TEXT) |
+| Drawing scale calibration | ✅ | `engine.calibrate`, locked X/Y aspect |
+| Area and length measurement | ✅ | `engine.scaledArea/scaledLength/perimeter` |
+| Volume calculation | ✅ | `engine.volume` (area × depth, voids deducted) |
+| Item counting and deductions | ✅ | `engine.countItems/areaWithDeductions` |
+| Automatic BOQ preparation | ✅ | dimension groups → `engine.autoBoq` live into workbook |
+| Material and labour rate analysis | ✅ | `engine.rateBuildUp` (material+labour+plant+subcontract+overhead/profit, GST in totals) |
+| Interactive 3D IFC viewer | ✅ | `src/components/IfcViewer.tsx` Three.js (box geometry; web-ifc B-rep to wire) |
+| IFC quantity import | ✅ | `src/lib/ifc.mjs` (GlobalId/type/name; QS confirms quantities) |
+| Drawing overlay and comparison | ✅ | `engine.overlayCompare` |
+| Cost revision tracking | ✅ | `engine.revisionDiff` Rev A/B delta, variance %, VO log |
+| Excel, CSV and printable PDF export | ✅ | `src/lib/export.mjs` (Excel XML live formulas, CSV, PDF, audit CSV) |
+| Multiple currencies, including INR and SAR | ✅ | `src/lib/currency.mjs` INR/SAR/AED/USD/GBP/EUR, editable rates |
+| Local project saving | ✅ | `src/lib/storage.mjs` localStorage |
+
+Plus: hierarchical BOQ (Indian DSR/CPWD, NRM2, Uniclass, CSI MasterFormat, custom), estimate summary (preliminaries/contingency/discount/GST), bid leveling matrix, carbon kgCO2e rollup, audit metadata on every quantity (`sourceType, drawingId, rev, confidence, verifiedBy`), Gemini schedule endpoint with Zod validation + QS sign-off warnings.
 
 ## Setup
 ```bash
@@ -9,15 +33,18 @@ npm test
 npm run dev # http://localhost:3000
 ```
 Docker: `docker compose up --build`
-Google AI Studio: import this repo, set GEMINI_API_KEY in env, run dev script.
-GitHub: push repo (secrets only via env vars).
+Google AI Studio: import this repo, set `GEMINI_API_KEY` in env, run dev script.
+GitHub: secrets only via env vars, never commit `.env.local`.
 
 ## Structure
-- `src/app` Next.js App Router UI shells (split-view, revision drawer, rate modal, bid matrix)
+- `src/app` Next.js App Router UI (split-view viewer/workbook, revision drawer, rate modal, bid matrix)
+- `src/components/IfcViewer.tsx` interactive 3D viewer shell
 - `src/lib/engine` deterministic takeoff/BOQ math (no LLM totals)
+- `src/lib/importers` PDF/image register, DXF parser
+- `src/lib/ifc|currency|export|storage|features` IFC, currencies, exports, local saving, feature table
 - `src/app/api/takeoff/parse-schedule` Gemini structured JSON endpoint, Zod validated
-- `db/schema.sql`, `db/seed.sql` Postgres/SQLite-compatible schema + seed
-- `tests/` node:test unit tests for deductions, conversions, waste, GST, rounding
+- `db/schema.sql`, `db/seed.sql` schema + seed
+- `tests/` node:test — deductions, calibration, volume, dimension groups, DXF/IFC, currency, exports, storage
 
-## Features / limits
-2D canvas calibration + linear/area/count/perimeter/slope, deduction voids; IFC element mapping shell (web-ifc/Three viewer to wire); hierarchical BOQ (NRM2/DSR/custom), rate build-up, revision Rev A/B delta + VO log, bid leveling CSV, carbon kgCO2e, CSV/JSON export. First pass shells — PDF/DXF/IFC parsers are integration points.
+## Limits (honest)
+First-pass repo shells: PDF page rendering (pdf.js), full DXF entity coverage, web-ifc B-rep tessellation and live Gemini call are integration points. Exchange rates are editable indicative values, not live FX. IFC quantities need QS confirmation before applying.

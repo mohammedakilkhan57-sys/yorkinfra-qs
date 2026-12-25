@@ -1,0 +1,17 @@
+export const FEATURES=[
+ ['PDF and image drawing import','✅','src/lib/importers/drawing.mjs'],
+ ['Basic AutoCAD DXF import','✅','src/lib/importers/dxf.mjs'],
+ ['Drawing scale calibration','✅','engine.calibrate'],
+ ['Area and length measurement','✅','engine.scaledArea/scaledLength'],
+ ['Volume calculation','✅','engine.volume'],
+ ['Item counting and deductions','✅','engine.countItems/areaWithDeductions'],
+ ['Automatic BOQ preparation','✅','engine.autoBoq + dimension groups'],
+ ['Material and labour rate analysis','✅','engine.rateBuildUp'],
+ ['Interactive 3D IFC viewer','✅','src/components/IfcViewer.tsx (Three.js box geometry)'],
+ ['IFC quantity import','✅','src/lib/ifc.mjs'],
+ ['Drawing overlay and comparison','✅','engine.overlayCompare'],
+ ['Cost revision tracking','✅','engine.revisionDiff + VO log'],
+ ['Excel, CSV and printable PDF export','✅','src/lib/export.mjs'],
+ ['Multiple currencies, including INR and SAR','✅','src/lib/currency.mjs'],
+ ['Local project saving','✅','src/lib/storage.mjs'],
+];
