@@ -77,6 +77,28 @@ Type the shortcut and press Enter, or use the toolbar. Use the command prompt be
 | Ctrl+Z / Ctrl+Y | Undo or redo |
 | Space + drag / wheel | Pan or zoom |
 
+## 3D engine: auto-trace 2D, edit, generate 3D
+
+Importing a 2D drawing auto-detects candidate walls, rooms and openings and
+traces them as a colour overlay. Open **3D Engine** (next to Measure/Trace)
+to review: DXF/PDF vector linework is exact but wall/room meaning is
+interpreted; PDF/DXF text supplies room names and D/W opening tags; raster
+images produce low-confidence ink-run candidates. Every element shows a
+confidence percentage and starts **pending** — accept, reject, drag to move,
+drag white handles to reshape, or resize/rotate/nudge/delete/copy it, and
+edit name, height, thickness and opening width. Areas, wall lengths and
+volumes calculate automatically once the sheet scale is calibrated.
+
+**Generate 3D from 2D** builds an editable 3D model (walls, floors/slab,
+doors, windows) from accepted elements — or pending candidates, clearly
+labelled, if none are accepted yet. In the Revit-style Modify editor, click
+an element in 3D or the list to edit X/Y/Z, length, width, height, angle,
+material and level; Move (drag selected element, or arrow buttons), Copy,
+Rotate, Mirror and Delete are on the Modify bar. Drag the background to
+orbit and scroll to zoom. **Add accepted to BOQ** sends verified walls
+(volume), floor areas and opening counts to the workbook; nothing is priced
+automatically. Estimate only — QS sign-off required.
+
 ## Try the included examples
 
 | File | How to open it | What to check |

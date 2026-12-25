@@ -77,6 +77,7 @@ function traceHeader() {
     '<div class="flow mode-switch">' +
     btn('cadTake', 'ruler', 'Measure', !traceMode ? 'on' : '') +
     btn('cadOpen', 'pencil-ruler', 'Trace', traceMode ? 'on' : '') +
+    btn('engineOpen', 'box', '3D Engine', engineMode ? 'on' : '') +
     '</div>' +
     unitPicker() +
     (s ? scaleControls(s) : '') +
@@ -770,6 +771,7 @@ function traceAction(a, v) {
     return;
   }
   if (a === 'cadTake') {
+    engineMode = false;
     resetCAD();
     traceMode = false;
     markId = null;
@@ -780,6 +782,7 @@ function traceAction(a, v) {
   }
   if (!s) return importDrawing();
   if (a === 'cadOpen') {
+    engineMode = false;
     resetCAD();
     traceMode = true;
     markId = null;

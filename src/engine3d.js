@@ -1,0 +1,926 @@
+// 3D engine: auto-detect/trace a 2D plan, review it on an editable overlay,
+// then generate an editable Revit-style 3D model.
+//
+// Honesty rules (verify-first):
+// - DXF/PDF vector geometry is exact linework, but calling a line a "wall"
+//   is still an interpretation -> confidence + accept/reject per element.
+// - PDF/DXF text gives room names and D/W opening tags only.
+// - Raster images have no vectors: ink-run candidates are low confidence
+//   and must be checked against the drawing before any quantity is used.
+// - Nothing enters the BOQ until the user accepts elements and clicks
+//   "Add accepted to BOQ". Quantities need a calibrated sheet scale.
+const Engine3D = (() => {
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const polygonArea = (p) =>
+    Math.abs(p.reduce((s, [x, y], i) => s + x * p[(i + 1) % p.length][1] - y * p[(i + 1) % p.length][0], 0)) / 2;
+  const bbox = (p) => ({
+    x0: Math.min(...p.map((v) => v[0])),
+    y0: Math.min(...p.map((v) => v[1])),
+    x1: Math.max(...p.map((v) => v[0])),
+    y1: Math.max(...p.map((v) => v[1])),
+  });
+  const centroid = (p) => [
+    p.reduce((s, v) => s + v[0], 0) / p.length,
+    p.reduce((s, v) => s + v[1], 0) / p.length,
+  ];
+  let seq = 0;
+  const nid = (p) => p + '-' + (++seq).toString(36) + Math.random().toString(36).slice(2, 7);
+  const ROOM_WORDS =
+    /\b(bed(room)?|living|dining|kitchen|bath(room)?|toilet|wc|study|lounge|hall|store|utility|balcony|terrace|pooja|office|room|garage|parking|stair|lift|lobby|pantry|wash|dress|foyer|verandah|sitout)\b/i;
+  const tagOf = (text) =>
+    String(text || '')
+      .toUpperCase()
+      .trim()
+      .match(/^(?:D|W|V|SH|FD|SD|DW|DR|WIN)[\s-]*\d{1,4}[A-Z]?$/)?.[0]
+      .replace(/[\s-]/g, '');
+
+  function segmentsOf(vectors) {
+    const out = [];
+    for (const v of vectors || []) {
+      if (!v || !Array.isArray(v.p) || v.p.length < 2) continue;
+      const n = v.closed ? v.p.length : v.p.length - 1;
+      for (let i = 0; i < n; i++) {
+        const a = v.p[i],
+          b = v.p[(i + 1) % v.p.length];
+        if (a && b && dist(a, b) > 0) out.push({ a, b, closed: !!v.closed });
+      }
+    }
+    return out;
+  }
+
+  // detect({vectors, labels, w, h, source}) -> candidate elements in sheet px.
+  // source: 'dxf' | 'pdf' | 'image' (raster candidates) | 'trace'
+  function detect(input = {}) {
+    const { vectors = [], labels = [], w = 1000, h = 1000, source = 'pdf' } = input;
+    const diag = Math.hypot(w, h) || 1;
+    const baseConf = source === 'dxf' ? 0.9 : source === 'pdf' ? 0.75 : source === 'image' ? 0.45 : 0.65;
+    const elements = [];
+    const minSeg = Math.max(10, diag * 0.018);
+
+    // Closed outlines -> rooms (large) / openings (small rectangles) / slab (huge)
+    for (const v of vectors) {
+      if (!v?.closed || v.p.length < 3) continue;
+      const area = polygonArea(v.p),
+        b = bbox(v.p),
+        bw = b.x1 - b.x0,
+        bh = b.y1 - b.y0;
+      if (area < diag * diag * 0.00004 || bw < 6 || bh < 6) continue;
+      const fill = area / Math.max(1, bw * bh);
+      if (area > w * h * 0.42 && fill > 0.7) {
+        elements.push(el('slab', 'Floor slab outline', v.p, baseConf - 0.1, source));
+      } else if (area >= w * h * 0.004 && fill > 0.45) {
+        elements.push(el('room', 'Room', v.p, baseConf - 0.15, source));
+      } else if (bw < diag * 0.09 && bh < diag * 0.09 && fill > 0.6) {
+        elements.push({
+          ...el('opening', 'Opening?', [centroid(v.p)], baseConf - 0.25, source),
+          widthPx: Math.max(bw, bh),
+        });
+      }
+    }
+
+    // Wall segments: pair parallel close lines (two faces of one wall) first.
+    const segs = segmentsOf(vectors)
+      .filter((s) => !s.closed && dist(s.a, s.b) >= minSeg) // closed outlines already rooms/slab
+      .sort((x, y) => dist(y.a, y.b) - dist(x.a, x.b))
+      .slice(0, 1200);
+    const used = new Set();
+    const angle = (s) => Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]);
+    const parallel = (x, y) => {
+      let d = Math.abs(angle(x) - angle(y)) % Math.PI;
+      if (d > Math.PI / 2) d = Math.PI - d;
+      return d < 0.035;
+    };
+    const perpDist = (s, p) => {
+      const L = dist(s.a, s.b) || 1;
+      return Math.abs((s.b[0] - s.a[0]) * (s.a[1] - p[1]) - (s.a[0] - p[0]) * (s.b[1] - s.a[1])) / L;
+    };
+    const proj = (s, p) => {
+      const vx = s.b[0] - s.a[0],
+        vy = s.b[1] - s.a[1],
+        L2 = vx * vx + vy * vy || 1;
+      return ((p[0] - s.a[0]) * vx + (p[1] - s.a[1]) * vy) / L2;
+    };
+    for (let i = 0; i < segs.length; i++) {
+      if (used.has(i)) continue;
+      const s = segs[i];
+      let partner = -1,
+        partnerDist = 0;
+      for (let j = i + 1; j < segs.length; j++) {
+        if (used.has(j) || !parallel(s, segs[j])) continue;
+        const d = perpDist(s, segs[j].a);
+        if (d < 3 || d > diag * 0.035) continue;
+        const t0 = proj(s, segs[j].a),
+          t1 = proj(s, segs[j].b);
+        const overlap = Math.min(1, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1));
+        if (overlap > 0.55) {
+          partner = j;
+          partnerDist = d;
+          break;
+        }
+      }
+      used.add(i);
+      if (partner >= 0) {
+        used.add(partner);
+        const o = segs[partner];
+        const a = mid(s.a, proj(s, o.a) < proj(s, o.b) ? o.a : o.b);
+        const b = mid(s.b, proj(s, o.a) < proj(s, o.b) ? o.b : o.a);
+        elements.push({
+          ...el('wall', 'Wall', [a, b], Math.min(0.97, baseConf + 0.05), source),
+          thicknessPx: partnerDist,
+        });
+      } else if (dist(s.a, s.b) >= diag * 0.045) {
+        elements.push(el('wall', 'Wall?', [s.a, s.b], baseConf - 0.2, source));
+      }
+      if (elements.length >= 320) break;
+    }
+
+    // Labels: room names name the nearest room / create a room candidate;
+    // D/W tags become opening candidates.
+    for (const t of labels || []) {
+      const text = String(t.text || '').trim();
+      if (!text || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
+      const tag = tagOf(text);
+      if (tag) {
+        elements.push({
+          ...el('opening', tag, [[t.x, t.y]], source === 'image' ? 0.4 : 0.8, source),
+          tag,
+          openingType: /^W|^WIN|^V/.test(tag) ? 'window' : 'door',
+        });
+      } else if (ROOM_WORDS.test(text) && text.length <= 40) {
+        const near = elements
+          .filter((x) => x.kind === 'room')
+          .sort((x, y) => dist(centroid(x.p), [t.x, t.y]) - dist(centroid(y.p), [t.x, t.y]))[0];
+        if (near && dist(centroid(near.p), [t.x, t.y]) < diag * 0.3 && near.name === 'Room') {
+          near.name = titleCase(text);
+          near.confidence = Math.min(0.97, near.confidence + 0.12);
+        } else if (!near) {
+          elements.push(el('room', titleCase(text), [[t.x, t.y]], 0.5, source));
+        }
+      }
+    }
+    // De-duplicate near-identical walls/openings, cap, number names.
+    const kept = [];
+    for (const x of elements.sort((a, b) => b.confidence - a.confidence)) {
+      const c = centroid(x.p);
+      if (
+        kept.some(
+          (k) =>
+            k.kind === x.kind &&
+            dist(centroid(k.p), c) < diag * 0.006 &&
+            Math.abs(lengthPx(k) - lengthPx(x)) < diag * 0.01,
+        )
+      )
+        continue;
+      kept.push(x);
+      if (kept.length >= 300) break;
+    }
+    const counts = {};
+    for (const x of kept) {
+      counts[x.kind] = (counts[x.kind] || 0) + 1;
+      if (['Wall', 'Wall?', 'Room', 'Opening?'].includes(x.name))
+        x.name = x.name.replace('?', '') + ' ' + counts[x.kind] + (x.confidence < 0.6 ? ' ?' : '');
+    }
+    return kept;
+  }
+  function el(kind, name, p, confidence, source) {
+    return {
+      id: nid(kind),
+      kind,
+      name,
+      p: p.map((v) => [v[0], v[1]]),
+      confidence: Math.max(0.05, Math.min(0.97, confidence)),
+      source,
+      status: 'pending', // pending | accepted | rejected
+      verified: false,
+      height: kind === 'wall' ? 3 : kind === 'opening' ? 2.1 : 0.15,
+      thickness: 0.23,
+      width: kind === 'opening' ? 0.9 : 0,
+      sill: 0,
+      material: kind === 'wall' ? 'Brick masonry' : kind === 'opening' ? 'Timber / aluminium' : 'RCC / floor finish',
+      level: 'Ground',
+    };
+  }
+  const titleCase = (t) => t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  function lengthPx(x) {
+    if (x.p.length < 2) return x.widthPx || 0;
+    let L = 0;
+    const n = x.kind === 'room' || x.kind === 'slab' ? x.p.length : x.p.length - 1;
+    for (let i = 0; i < n; i++) L += dist(x.p[i], x.p[(i + 1) % x.p.length]);
+    return L;
+  }
+  // Quantities in metres given sheet scale (m per px). scale<=0 -> px only.
+  function quantities(x, scale) {
+    const s = scale > 0 ? scale : 0;
+    const len = lengthPx(x) * s;
+    const area = x.p.length >= 3 ? polygonArea(x.p) * s * s : 0;
+    const thick = x.thicknessPx && s ? x.thicknessPx * s : x.thickness || 0.23;
+    if (x.kind === 'wall')
+      return { length: len, thickness: thick, faceArea: len * x.height, volume: len * thick * x.height, unit: 'm³', qty: len * thick * x.height };
+    if (x.kind === 'room' || x.kind === 'slab')
+      return { perimeter: len, area, volume: area * (x.height || 0.15), unit: 'm²', qty: area };
+    return {
+      count: 1,
+      width: x.widthPx && s ? x.widthPx * s : x.width || 0.9,
+      area: (x.widthPx && s ? x.widthPx * s : x.width || 0.9) * x.height,
+      unit: 'No.',
+      qty: 1,
+    };
+  }
+  function summary(elements, scale) {
+    const live = elements.filter((x) => x.status !== 'rejected');
+    const sum = (kind, f) => live.filter((x) => x.kind === kind).reduce((a, x) => a + f(quantities(x, scale)), 0);
+    return {
+      walls: live.filter((x) => x.kind === 'wall').length,
+      rooms: live.filter((x) => x.kind === 'room').length,
+      openings: live.filter((x) => x.kind === 'opening').length,
+      accepted: elements.filter((x) => x.status === 'accepted').length,
+      pending: elements.filter((x) => x.status === 'pending').length,
+      wallLength: sum('wall', (q) => q.length),
+      wallVolume: sum('wall', (q) => q.volume),
+      floorArea: sum('room', (q) => q.area) + sum('slab', (q) => q.area),
+      openingArea: sum('opening', (q) => q.area),
+    };
+  }
+  // ---- 2D element editing (pure) ----
+  const moveElement = (x, dx, dy) => ({ ...x, p: x.p.map(([a, b]) => [a + dx, b + dy]) });
+  function resizeElement(x, factor) {
+    const c = centroid(x.p);
+    return {
+      ...x,
+      p: x.p.map(([a, b]) => [c[0] + (a - c[0]) * factor, c[1] + (b - c[1]) * factor]),
+      widthPx: x.widthPx ? x.widthPx * factor : x.widthPx,
+    };
+  }
+  function rotateElement(x, deg) {
+    const c = centroid(x.p),
+      r = (deg * Math.PI) / 180,
+      cos = Math.cos(r),
+      sin = Math.sin(r);
+    return {
+      ...x,
+      p: x.p.map(([a, b]) => [c[0] + (a - c[0]) * cos - (b - c[1]) * sin, c[1] + (a - c[0]) * sin + (b - c[1]) * cos]),
+    };
+  }
+  // ---- Generate editable 3D model (metres, plan coords x east / y north) ----
+  function generateModel(elements, scale, opts = {}) {
+    const s = scale > 0 ? scale : 0.02; // fallback labelled by caller
+    const live = elements.filter((x) => x.status !== 'rejected');
+    const pts = live.flatMap((x) => x.p);
+    if (!pts.length) return [];
+    const b = bbox(pts);
+    const toM = ([x, y]) => [(x - b.x0) * s, (b.y1 - y) * s];
+    const model = [];
+    for (const x of live) {
+      const q = quantities(x, s);
+      if (x.kind === 'wall' && x.p.length >= 2) {
+        const a = toM(x.p[0]),
+          c = toM(x.p[x.p.length - 1]);
+        model.push({
+          id: nid('m3'), sourceId: x.id, kind: 'wall', name: x.name,
+          x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z: 0,
+          length: Math.max(0.1, dist(a, c)), width: q.thickness, height: x.height || 3,
+          angle: (Math.atan2(c[1] - a[1], c[0] - a[0]) * 180) / Math.PI,
+          material: x.material, level: x.level, verified: !!x.verified, status: x.status,
+        });
+      } else if ((x.kind === 'room' || x.kind === 'slab') && x.p.length >= 3) {
+        const poly = x.p.map(toM),
+          bb = bbox(poly);
+        model.push({
+          id: nid('m3'), sourceId: x.id, kind: x.kind === 'slab' ? 'slab' : 'floor', name: x.name,
+          x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2, z: 0, poly,
+          length: Math.max(0.1, bb.x1 - bb.x0), width: Math.max(0.1, bb.y1 - bb.y0),
+          height: x.kind === 'slab' ? 0.15 : 0.05, angle: 0,
+          material: x.material, level: x.level, verified: !!x.verified, status: x.status,
+        });
+      } else if (x.kind === 'opening') {
+        const c = toM(x.p[0]);
+        const isWin = x.openingType === 'window' || /^W/.test(x.name);
+        model.push({
+          id: nid('m3'), sourceId: x.id, kind: isWin ? 'window' : 'door', name: x.name,
+          x: c[0], y: c[1], z: isWin ? 0.9 : 0,
+          length: q.width || (isWin ? 1.2 : 0.9), width: 0.1, height: isWin ? 1.2 : x.height || 2.1,
+          angle: x.angle || 0, material: x.material, level: x.level,
+          verified: !!x.verified, status: x.status,
+        });
+      }
+    }
+    if (opts.slab !== false && !model.some((m) => m.kind === 'slab')) {
+      const bb = bbox(model.flatMap((m) => m.poly || [[m.x, m.y]]));
+      model.unshift({
+        id: nid('m3'), kind: 'slab', name: 'Ground slab (auto)', x: (bb.x0 + bb.x1) / 2,
+        y: (bb.y0 + bb.y1) / 2, z: -0.15, length: Math.max(0.1, bb.x1 - bb.x0),
+        width: Math.max(0.1, bb.y1 - bb.y0), height: 0.15, angle: 0,
+        material: 'RCC M25', level: 'Ground', verified: false, status: 'pending',
+      });
+    }
+    return model;
+  }
+  // Revit-style Modify operations on 3D elements (pure, return new object)
+  const modify = {
+    move: (m, dx, dy, dz = 0) => ({
+      ...m, x: m.x + dx, y: m.y + dy, z: (m.z || 0) + dz,
+      poly: m.poly?.map(([a, b]) => [a + dx, b + dy]),
+    }),
+    rotate: (m, deg) => ({ ...m, angle: ((m.angle || 0) + deg) % 360 }),
+    resize: (m, patch) => ({
+      ...m,
+      length: Math.max(0.05, patch.length ?? m.length),
+      width: Math.max(0.02, patch.width ?? m.width),
+      height: Math.max(0.02, patch.height ?? m.height),
+    }),
+    mirror: (m, axisX = 0) => ({ ...m, x: 2 * axisX - m.x, angle: 180 - (m.angle || 0), poly: undefined }),
+    copy: (m) => ({ ...m, id: nid('m3'), name: m.name + ' copy', x: m.x + 0.5, y: m.y + 0.5, poly: m.poly?.map(([a, b]) => [a + 0.5, b + 0.5]) }),
+  };
+  const modelQty = (m) =>
+    m.kind === 'wall' ? m.length * m.width * m.height
+    : m.kind === 'door' || m.kind === 'window' ? 1
+    : m.length * m.width;
+  return { detect, quantities, summary, lengthPx, polygonArea, bbox, centroid, moveElement, resizeElement, rotateElement, generateModel, modify, modelQty, tagOf };
+})();
+if (typeof module !== 'undefined') module.exports = Engine3D;
+
+// ============================ Browser UI ============================
+let engineMode = false,
+  engineSel = null,
+  modelSel = null,
+  modelView = { yaw: -0.7, pitch: 0.9, zoom: 1 };
+const engineOf = (s) => (s.engine ??= { elements: [], model: [], source: '', detectedAt: '' });
+const effScale = (s) => s?.scale || s?.nativeScale || 0;
+const engineColors = { wall: '#d55757', room: '#008e81', opening: '#d7830a', slab: '#2876d6' };
+
+async function autoDetectSheet(s, opts = {}) {
+  if (!s || s.engine?.elements?.length) return;
+  const source = s.original ? 'dxf' : s.pdf ? 'pdf' : 'image';
+  let vectors = s.vectors || [];
+  if (!vectors.length && s.src) {
+    try {
+      vectors = await rasterCandidates(s);
+    } catch {}
+  }
+  if (!vectors.length && !(s.labels || []).length) {
+    if (!opts.silent) notify('3D engine: no linework found — trace manually, then Detect.');
+    return;
+  }
+  const elements = Engine3D.detect({ vectors, labels: s.labels || [], w: s.w, h: s.h, source });
+  s.engine = { elements, model: [], source, detectedAt: new Date().toISOString() };
+  save();
+  if (sheet() === s && page === 'takeoff') render();
+  notify(
+    '3D engine traced ' + elements.length + ' candidate(s) from the 2D ' +
+      (source === 'image' ? 'image (low confidence — verify each)' : source.toUpperCase()) +
+      '. Open 3D Engine to accept/edit, then Generate 3D.',
+  );
+}
+async function rasterCandidates(s) {
+  const img = new Image();
+  img.src = s.demo
+    ? 'data:image/svg+xml;charset=utf-8,' +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + s.w + '" height="' + s.h + '">' + floorPlan(s.demo) + '</svg>')
+    : s.src;
+  await img.decode();
+  const factor = Math.min(1, 2000 / Math.max(s.w, s.h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(s.w * factor);
+  canvas.height = Math.round(s.h * factor);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  return CAD.raster(pixels, canvas.width, canvas.height, 175, Math.max(14, canvas.width * 0.03)).map((v) => ({
+    closed: false,
+    p: v.p.map((p) => p.map((z, i) => z * (i ? s.h / canvas.height : s.w / canvas.width))),
+  }));
+}
+function engineOverlay(s) {
+  if (!engineMode || !s?.engine?.elements?.length) return '';
+  return (
+    '<g id="engine-overlay">' +
+    s.engine.elements
+      .filter((x) => x.status !== 'rejected')
+      .map((x) => {
+        const c = engineColors[x.kind] || '#333',
+          sel = x.id === engineSel,
+          dash = x.status === 'accepted' ? '' : ' stroke-dasharray="' + 7 / scalePx + ' ' + 5 / scalePx + '"';
+        let shape = '';
+        if (x.p.length >= 3)
+          shape = '<polygon points="' + x.p.map((p) => p.join(',')).join(' ') + '" fill="' + c + '" fill-opacity="' + (sel ? 0.3 : 0.13) + '" stroke="' + c + '" stroke-width="' + (sel ? 3.4 : 2) / scalePx + '"' + dash + '/>';
+        else if (x.p.length === 2)
+          shape =
+            '<line x1="' + x.p[0][0] + '" y1="' + x.p[0][1] + '" x2="' + x.p[1][0] + '" y2="' + x.p[1][1] +
+            '" stroke="' + c + '" stroke-width="' + Math.max((x.thicknessPx || 8), (sel ? 5 : 3.5) / scalePx) +
+            '" stroke-opacity="0.55" stroke-linecap="round"' + dash + '/>' +
+            '<line x1="' + x.p[0][0] + '" y1="' + x.p[0][1] + '" x2="' + x.p[1][0] + '" y2="' + x.p[1][1] +
+            '" stroke="' + c + '" stroke-width="' + (sel ? 2.6 : 1.6) / scalePx + '"/>';
+        else
+          shape = '<circle cx="' + x.p[0][0] + '" cy="' + x.p[0][1] + '" r="' + (sel ? 13 : 10) / scalePx + '" fill="' + c + '" fill-opacity="0.85" stroke="white" stroke-width="' + 2 / scalePx + '"/>';
+        const ctr = Engine3D.centroid(x.p);
+        const handles = sel
+          ? x.p.map((p, i) => '<circle data-engine-handle="' + i + '" cx="' + p[0] + '" cy="' + p[1] + '" r="' + 6 / scalePx + '" fill="white" stroke="' + c + '" stroke-width="' + 2.4 / scalePx + '" style="cursor:move"/>').join('')
+          : '';
+        return (
+          '<g data-engine="' + x.id + '" style="cursor:move">' + shape +
+          labelSvg(ctr[0], ctr[1] - 14 / scalePx, x.name + ' ' + Math.round(x.confidence * 100) + '%', c) +
+          handles + '</g>'
+        );
+      })
+      .join('') +
+    '</g>'
+  );
+}
+function engineBar() {
+  const s = sheet(),
+    sum = s ? Engine3D.summary(engineOf(s).elements, effScale(s)) : null;
+  return (
+    '<div class="toolbar engine-bar">' + arrows() + separation +
+    btn('engine:detect', 'scan-line', 'Auto-detect / trace', 'outline tiny') +
+    btn('engine:acceptAll', 'check-check', 'Accept all', 'outline tiny') +
+    btn('engine:addWall', 'plus', 'Wall', 'tiny') +
+    btn('engine:addRoom', 'plus', 'Room', 'tiny') +
+    btn('engine:addOpening', 'plus', 'Opening', 'tiny') +
+    '<div class="grow"></div>' +
+    (sum
+      ? '<span class="tiny muted">' + sum.walls + ' walls · ' + sum.rooms + ' rooms · ' + sum.openings +
+        ' openings · ' + sum.accepted + ' accepted / ' + sum.pending + ' pending' +
+        (effScale(s)
+          ? ' · wall ' + quantityText(sum.wallLength) + ' · floor ' + quantityText(sum.floorArea, 'm²')
+          : ' · calibrate scale for quantities') + '</span>'
+      : '') +
+    btn('engine:boq', 'table-2', 'Add accepted to BOQ', 'outline tiny') +
+    btn('engine:generate', 'box', 'Generate 3D from 2D', 'primary') +
+    '</div>'
+  );
+}
+function engineInspector() {
+  const s = sheet();
+  const head = '<div class="head">3D Engine · traced overlay<div class="grow"></div>' + ico('drawer', 'x', 'Close', 'mobileOnly') + '</div>';
+  if (!s) return head + '<div class="empty">Import a 2D drawing first.</div>';
+  const eng = engineOf(s),
+    scale = effScale(s),
+    sel = eng.elements.find((x) => x.id === engineSel);
+  const warn =
+    '<div class="pad"><p class="notice">Verify-first: ' +
+    (eng.source === 'image'
+      ? 'image candidates are low confidence — check every element against the drawing.'
+      : 'linework is exact, wall/room meaning is interpreted — accept or reject each element.') +
+    (scale ? '' : ' <b>Calibrate scale</b> before trusting areas/lengths.') +
+    '</p>' +
+    btn('engine:detect', 'scan-line', eng.elements.length ? 'Re-detect' : 'Auto-detect from 2D', 'primary') +
+    ' ' + btn('engine:generate', 'box', 'Generate 3D', 'accent') + '</div>';
+  const list =
+    '<div class="head">Elements <span class="bubble">' + eng.elements.length + '</span></div><div class="measures engine-list">' +
+    (eng.elements
+      .map((x) => {
+        const q = Engine3D.quantities(x, scale);
+        const qtyText = !scale
+          ? Math.round(Engine3D.lengthPx(x)) + ' px'
+          : x.kind === 'wall' ? quantityText(q.length) + ' · ' + quantityText(q.volume, 'm³')
+          : x.kind === 'opening' ? quantityText(q.width) + ' × ' + quantityText(x.height)
+          : quantityText(q.area, 'm²');
+        return (
+          '<div class="measurement flow ' + (x.id === engineSel ? 'selected' : '') + '" style="--color:' + engineColors[x.kind] + '">' +
+          btn('engine:sel:' + x.id, '', '<span class="grow clip"><b>' + e(x.name) + '</b> <small>' + x.kind + ' · ' +
+            Math.round(x.confidence * 100) + '% · ' + x.status + '</small><div class="tiny">' + e(qtyText) + '</div></span>', 'grow') +
+          ico('engine:accept:' + x.id, 'check', 'Accept') +
+          ico('engine:reject:' + x.id, 'x', 'Reject') +
+          '</div>'
+        );
+      })
+      .join('') || '<div class="empty">No candidates yet — Auto-detect.</div>') +
+    '</div>';
+  let edit = '';
+  if (sel) {
+    const q = Engine3D.quantities(sel, scale);
+    edit =
+      '<div class="inspect"><h3>Edit · ' + e(sel.name) + '</h3>' +
+      '<div class="data">Type<b>' + sel.kind + ' · ' + Math.round(sel.confidence * 100) + '% · ' + sel.source + '</b></div>' +
+      '<div class="data">Quantity<b>' + (scale ? e(quantityText(q.qty, q.unit)) : 'calibrate scale') + '</b></div>' +
+      '<label>Name<input data-engine-field="name" value="' + e(sel.name) + '"></label>' +
+      '<div class="flow">' +
+      '<label>Height<input data-engine-field="height" type="number" step="any" min="0" value="' + sel.height + '"></label>' +
+      '<label>Thickness m<input data-engine-field="thickness" type="number" step="any" min="0" value="' + sel.thickness + '"></label>' +
+      (sel.kind === 'opening' ? '<label>Width m<input data-engine-field="width" type="number" step="any" min="0" value="' + sel.width + '"></label>' : '') +
+      '</div><div class="flow">' +
+      btn('engine:nudge:-1,0', 'move', '←', 'tiny') + btn('engine:nudge:1,0', 'move', '→', 'tiny') +
+      btn('engine:nudge:0,-1', 'move', '↑', 'tiny') + btn('engine:nudge:0,1', 'move', '↓', 'tiny') +
+      btn('engine:resize:0.9', 'minus', 'Resize −', 'tiny') + btn('engine:resize:1.1', 'plus', 'Resize +', 'tiny') +
+      btn('engine:rotate:15', 'rotate-ccw', 'Rotate 15°', 'tiny') +
+      '</div><p class="tiny muted">Drag element on the drawing to move; drag white handles to reshape/resize.</p>' +
+      '<div class="flow">' +
+      btn('engine:accept:' + sel.id, 'check', 'Accept', 'primary tiny') +
+      btn('engine:reject:' + sel.id, 'x', 'Reject', 'outline tiny') +
+      btn('engine:copy:' + sel.id, 'copy', 'Copy', 'tiny') +
+      btn('engine:delete:' + sel.id, 'trash-2', 'Delete', 'danger tiny') +
+      '</div></div>';
+  }
+  return head + warn + edit + list;
+}
+function engineAction(key) {
+  const parts = String(key).split(':');
+  const a = parts.length > 1 ? parts[0] + ':' + parts[1] : parts[0];
+  const v = parts.slice(2).join(':');
+  const s = sheet();
+  if (a === 'engineOpen') {
+    engineMode = true;
+    traceMode = false;
+    render();
+    if (s && !engineOf(s).elements.length) autoDetectSheet(s);
+    return;
+  }
+  if (!s) return importDrawing();
+  const eng = engineOf(s);
+  const find = (id) => eng.elements.find((x) => x.id === id);
+  const step = Math.max(4, Math.min(s.w, s.h) * 0.01);
+  switch (a) {
+    case 'engine:detect':
+      eng.elements = [];
+      autoDetectSheet(s);
+      break;
+    case 'engine:sel':
+      engineSel = v;
+      drawer = matchMedia('(max-width:960px)').matches ? 'right' : drawer;
+      render();
+      break;
+    case 'engine:accept':
+    case 'engine:reject':
+      change(() => {
+        const x = find(v);
+        if (x) {
+          x.status = a.endsWith('accept') ? 'accepted' : 'rejected';
+          x.verified = a.endsWith('accept');
+        }
+        engineSel = v;
+      });
+      break;
+    case 'engine:acceptAll':
+      change(() => eng.elements.forEach((x) => { if (x.status === 'pending') { x.status = 'accepted'; x.verified = true; } }));
+      break;
+    case 'engine:delete':
+      change(() => { eng.elements = eng.elements.filter((x) => x.id !== v); engineSel = null; });
+      break;
+    case 'engine:copy':
+      change(() => {
+        const x = find(v);
+        if (x) {
+          const c = Engine3D.moveElement(JSON.parse(JSON.stringify(x)), step, step);
+          c.id = 'copy-' + Date.now().toString(36);
+          c.name += ' copy';
+          c.status = 'pending';
+          eng.elements.push(c);
+          engineSel = c.id;
+        }
+      });
+      break;
+    case 'engine:nudge': {
+      const [dx, dy] = v.split(',').map(Number);
+      change(() => {
+        const i = eng.elements.findIndex((x) => x.id === engineSel);
+        if (i >= 0) eng.elements[i] = Engine3D.moveElement(eng.elements[i], dx * step, dy * step);
+      });
+      break;
+    }
+    case 'engine:resize':
+      change(() => {
+        const i = eng.elements.findIndex((x) => x.id === engineSel);
+        if (i >= 0) eng.elements[i] = Engine3D.resizeElement(eng.elements[i], +v);
+      });
+      break;
+    case 'engine:rotate':
+      change(() => {
+        const i = eng.elements.findIndex((x) => x.id === engineSel);
+        if (i >= 0) eng.elements[i] = Engine3D.rotateElement(eng.elements[i], +v);
+      });
+      break;
+    case 'engine:addWall':
+    case 'engine:addRoom':
+    case 'engine:addOpening': {
+      const kind = a === 'engine:addWall' ? 'wall' : a === 'engine:addRoom' ? 'room' : 'opening';
+      const cx = s.w / 2, cy = s.h / 2, d = Math.min(s.w, s.h) * 0.12;
+      const p = kind === 'wall' ? [[cx - d, cy], [cx + d, cy]]
+        : kind === 'room' ? [[cx - d, cy - d], [cx + d, cy - d], [cx + d, cy + d], [cx - d, cy + d]]
+        : [[cx, cy]];
+      change(() => {
+        const item = {
+          id: 'manual-' + Date.now().toString(36), kind, name: kind + ' (manual)', p,
+          confidence: 1, source: 'manual', status: 'accepted', verified: true,
+          height: kind === 'wall' ? 3 : kind === 'opening' ? 2.1 : 0.15, thickness: 0.23,
+          width: 0.9, material: '', level: 'Ground',
+        };
+        eng.elements.push(item);
+        engineSel = item.id;
+      });
+      break;
+    }
+    case 'engine:boq':
+      engineToBOQ(s);
+      break;
+    case 'engine:generate':
+      generate3D(s);
+      break;
+  }
+}
+function engineToBOQ(s) {
+  const eng = engineOf(s),
+    scale = effScale(s);
+  if (!scale) return notify('Calibrate the sheet scale first — BOQ quantities need real dimensions.');
+  const accepted = eng.elements.filter((x) => x.status === 'accepted');
+  if (!accepted.length) return notify('Accept at least one traced element first.');
+  const mk = (code, name, type, unit, marks, depth) => ({
+    id: id(), code, name, type, unit, marks, depth: depth || 0.15, rate: 0,
+    color: colors[project.groups.length % colors.length], floor: project.floor,
+    source: '3D engine (verified trace)',
+  });
+  const walls = accepted.filter((x) => x.kind === 'wall');
+  const rooms = accepted.filter((x) => x.kind === 'room' || x.kind === 'slab');
+  const openings = accepted.filter((x) => x.kind === 'opening');
+  change(() => {
+    if (walls.length)
+      project.groups.push(mk('E3-WALL', 'Walls (3D engine trace)', 'volume', 'm³',
+        walls.map((x) => {
+          const q = Engine3D.quantities(x, scale);
+          const [a, b] = [x.p[0], x.p[x.p.length - 1]];
+          const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+          const t = (q.thickness / scale) / 2, nx = (-dy / L) * t, ny = (dx / L) * t;
+          return { id: id(), sheet: s.id, name: x.name, p: [[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]] };
+        }), 3));
+    if (rooms.length)
+      project.groups.push(mk('E3-FLOOR', 'Floor area (3D engine trace)', 'area', 'm²',
+        rooms.filter((x) => x.p.length >= 3).map((x) => ({ id: id(), sheet: s.id, name: x.name, p: x.p }))));
+    if (openings.length)
+      project.groups.push(mk('E3-OPEN', 'Openings (3D engine trace)', 'count', 'No.',
+        openings.map((x) => ({ id: id(), sheet: s.id, name: x.name, p: [x.p[0]] }))));
+  });
+  notify('Accepted traced elements added to BOQ. Set rates in the Workbook.');
+}
+function generate3D(s) {
+  const eng = engineOf(s);
+  if (!eng.elements.length) return notify('Auto-detect / trace the 2D drawing first.');
+  const accepted = eng.elements.filter((x) => x.status === 'accepted');
+  const use = accepted.length ? accepted : eng.elements.filter((x) => x.status === 'pending');
+  if (!use.length) return notify('No elements to generate from — accept some traced elements.');
+  const scale = effScale(s);
+  change(() => {
+    eng.model = Engine3D.generateModel(use, scale || 0.02);
+    modelSel = eng.model.find((m) => m.kind === 'wall')?.id || eng.model[0]?.id;
+  });
+  show3DEditor(s, !accepted.length, !scale);
+}
+// ---- Revit-style 3D Modify editor (isometric canvas, no extra dependency) ----
+function show3DEditor(s, usedPending, unscaled) {
+  modal.classList.add('model-dialog');
+  modal.addEventListener('close', () => modal.classList.remove('model-dialog'), { once: true });
+  dialog(
+    '3D model from 2D · Modify',
+    '<div class="model-grid"><div id="engine3dView"></div><div class="stack" id="engine3dPanel"></div></div>' +
+      '<p class="tiny muted">' +
+      (usedPending ? 'Generated from pending candidates — accept/verify in the overlay. ' : '') +
+      (unscaled ? 'Sheet uncalibrated: model uses an assumed scale — calibrate and regenerate. ' : '') +
+      'Drag background to orbit, scroll to zoom, click an element to edit, drag a selected element to move it. Estimate only — QS sign-off required.</p>',
+  );
+  render3DEditor(s);
+}
+function render3DEditor(s) {
+  const host = $('#engine3dView'),
+    panel = $('#engine3dPanel');
+  if (!host || !panel) return;
+  const model = engineOf(s).model,
+    sel = model.find((m) => m.id === modelSel);
+  host.innerHTML = '<canvas id="engine3dCanvas" width="900" height="620" style="width:100%;height:100%;touch-action:none;cursor:grab"></canvas>';
+  draw3D(s);
+  const qtyUnit = sel ? (sel.kind === 'wall' ? 'm³' : sel.kind === 'door' || sel.kind === 'window' ? 'No.' : 'm²') : '';
+  panel.innerHTML =
+    '<div class="flow"><b class="grow">Modify</b>' +
+    ['move', 'copy', 'rotate', 'mirror', 'delete'].map((k) =>
+      '<button type="button" class="tiny outline" data-model-act="' + k + '" ' + (sel ? '' : 'disabled') + '>' +
+      k[0].toUpperCase() + k.slice(1) + '</button>').join('') + '</div>' +
+    '<div class="engine-list" style="max-height:30vh;overflow:auto">' +
+    model.map((m) =>
+      '<div class="measurement flow ' + (m.id === modelSel ? 'selected' : '') + '">' +
+      '<button type="button" class="grow" data-model-sel="' + m.id + '"><span class="grow clip"><b>' + e(m.name) +
+      '</b> <small>' + m.kind + ' · ' + fmt(Engine3D.modelQty(m), 2) + ' ' +
+      (m.kind === 'wall' ? 'm³' : m.kind === 'door' || m.kind === 'window' ? 'No.' : 'm²') +
+      (m.verified ? ' · verified' : ' · verify') + '</small></span></button></div>').join('') +
+    '</div>' +
+    (sel
+      ? '<div class="inspect"><h3>Edit element</h3>' +
+        '<label>Name<input data-model-field="name" value="' + e(sel.name) + '"></label>' +
+        '<div class="flow">' +
+        ['x', 'y', 'z', 'length', 'width', 'height', 'angle'].map((f) =>
+          '<label>' + f + (f === 'angle' ? ' °' : ' m') + '<input data-model-field="' + f +
+          '" type="number" step="any" value="' + (+sel[f] || 0).toFixed(3) + '"></label>').join('') +
+        '</div><label>Material<input data-model-field="material" value="' + e(sel.material || '') + '"></label>' +
+        '<label>Level<input data-model-field="level" value="' + e(sel.level || 'Ground') + '"></label>' +
+        '<div class="data">Quantity<b>' + fmt(Engine3D.modelQty(sel), 3) + ' ' + qtyUnit + '</b></div>' +
+        '<div class="flow">' +
+        '<button type="button" class="tiny" data-model-act="left">← Move</button>' +
+        '<button type="button" class="tiny" data-model-act="right">Move →</button>' +
+        '<button type="button" class="tiny" data-model-act="up">↑</button>' +
+        '<button type="button" class="tiny" data-model-act="down">↓</button>' +
+        '<button type="button" class="tiny primary" data-model-act="verify">' + (sel.verified ? 'Verified ✓' : 'Mark verified') + '</button>' +
+        '</div></div>'
+      : '<p class="muted">Select an element in 3D or the list.</p>') +
+    '<button type="button" class="primary" data-model-act="boq">Add accepted trace to BOQ</button>';
+}
+let hitPolys = [];
+function draw3D(s) {
+  const canvas = $('#engine3dCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d'),
+    model = engineOf(s).model;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#eef3f7';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const all = model.flatMap((m) => m.poly || [[m.x - m.length / 2, m.y - m.width / 2], [m.x + m.length / 2, m.y + m.width / 2]]);
+  if (!all.length) return;
+  const b = Engine3D.bbox(all),
+    span = Math.max(b.x1 - b.x0, b.y1 - b.y0, 1);
+  const k = (Math.min(canvas.width, canvas.height) * 0.72 * modelView.zoom) / span;
+  const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+  const proj = ([x, y], z = 0) => {
+    const dx = x - cx, dy = y - cy;
+    const rx = dx * Math.cos(modelView.yaw) - dy * Math.sin(modelView.yaw);
+    const ry = dx * Math.sin(modelView.yaw) + dy * Math.cos(modelView.yaw);
+    return [canvas.width / 2 + rx * k, canvas.height * 0.62 + ry * k * Math.sin(modelView.pitch) - z * k];
+  };
+  // grid
+  ctx.strokeStyle = '#d5dee6';
+  for (let i = Math.floor(b.x0); i <= b.x1; i++) { const a = proj([i, b.y0]), c = proj([i, b.y1]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...c); ctx.stroke(); }
+  for (let i = Math.floor(b.y0); i <= b.y1; i++) { const a = proj([b.x0, i]), c = proj([b.x1, i]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...c); ctx.stroke(); }
+  const faces = [];
+  const colors = { wall: '#c96f5a', floor: '#9fc5b8', slab: '#8aa3b8', door: '#8a5a33', window: '#5a9ec9' };
+  for (const m of model) {
+    let foot;
+    if (m.poly && m.kind !== 'wall') foot = m.poly;
+    else {
+      const r = ((m.angle || 0) * Math.PI) / 180, ux = Math.cos(r), uy = Math.sin(r), vx = -uy, vy = ux;
+      foot = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [
+        m.x + (a * m.length / 2) * ux + (c * m.width / 2) * vx,
+        m.y + (a * m.length / 2) * uy + (c * m.width / 2) * vy,
+      ]);
+    }
+    const z0 = m.z || 0, z1 = z0 + m.height;
+    const depth = foot.reduce((a, p) => a + (p[0] - cx) * Math.sin(modelView.yaw) + (p[1] - cy) * Math.cos(modelView.yaw), 0) / foot.length;
+    faces.push({ m, pts: foot.map((p) => proj(p, z1)), depth: depth + 0.01, top: true });
+    for (let i = 0; i < foot.length; i++) {
+      const a = foot[i], c = foot[(i + 1) % foot.length];
+      faces.push({ m, pts: [proj(a, z0), proj(c, z0), proj(c, z1), proj(a, z1)], depth, top: false });
+    }
+  }
+  hitPolys = [];
+  for (const f of faces.sort((a, b2) => a.depth - b2.depth)) {
+    ctx.beginPath();
+    f.pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p[0], p[1]));
+    ctx.closePath();
+    ctx.fillStyle = colors[f.m.kind] || '#999';
+    ctx.globalAlpha = f.m.id === modelSel ? 0.95 : f.top ? 0.9 : 0.72;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = f.m.id === modelSel ? '#ef6b19' : '#3f5064';
+    ctx.lineWidth = f.m.id === modelSel ? 2.6 : 1;
+    ctx.stroke();
+    hitPolys.push(f);
+  }
+  const sel = model.find((m) => m.id === modelSel);
+  if (sel) {
+    const p = proj([sel.x, sel.y], (sel.z || 0) + sel.height);
+    ctx.fillStyle = '#25364e';
+    ctx.font = '600 15px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(sel.name + ' · ' + fmt(sel.length, 2) + '×' + fmt(sel.width, 2) + '×' + fmt(sel.height, 2) + ' m', p[0], p[1] - 10);
+  }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (ev) => {
+    const s = typeof sheet === 'function' ? sheet() : null;
+    if (!s) return;
+    const selBtn = ev.target.closest('[data-model-sel]');
+    if (selBtn) { modelSel = selBtn.dataset.modelSel; render3DEditor(s); return; }
+    const actBtn = ev.target.closest('[data-model-act]');
+    if (!actBtn) return;
+    const eng = engineOf(s), i = eng.model.findIndex((m) => m.id === modelSel), m = eng.model[i];
+    const act = actBtn.dataset.modelAct;
+    if (act === 'boq') { modal.close(); engineToBOQ(s); return; }
+    if (!m) return;
+    change(() => {
+      if (act === 'delete') { eng.model.splice(i, 1); modelSel = eng.model[0]?.id; }
+      else if (act === 'copy') { const c = Engine3D.modify.copy(m); eng.model.push(c); modelSel = c.id; }
+      else if (act === 'rotate') eng.model[i] = Engine3D.modify.rotate(m, 15);
+      else if (act === 'mirror') eng.model[i] = Engine3D.modify.mirror(m, m.x);
+      else if (act === 'verify') eng.model[i] = { ...m, verified: !m.verified };
+      else if (act === 'left') eng.model[i] = Engine3D.modify.move(m, -0.1, 0);
+      else if (act === 'right') eng.model[i] = Engine3D.modify.move(m, 0.1, 0);
+      else if (act === 'up') eng.model[i] = Engine3D.modify.move(m, 0, 0.1);
+      else if (act === 'down') eng.model[i] = Engine3D.modify.move(m, 0, -0.1);
+      else if (act === 'move') notify('Drag the selected element in 3D, or use ← → ↑ ↓.');
+    });
+    if (modal.open) render3DEditor(s);
+  });
+  document.addEventListener('change', (ev) => {
+    const f = ev.target.dataset?.modelField || ev.target.dataset?.engineField;
+    if (!f) return;
+    const s = sheet();
+    if (!s) return;
+    const eng = engineOf(s);
+    if (ev.target.dataset.modelField) {
+      const i = eng.model.findIndex((m) => m.id === modelSel);
+      if (i < 0) return;
+      change(() => {
+        const m = { ...eng.model[i] };
+        m[f] = ['name', 'material', 'level'].includes(f) ? ev.target.value : Math.max(f === 'angle' || f === 'x' || f === 'y' || f === 'z' ? -1e6 : 0.01, +ev.target.value || 0);
+        eng.model[i] = m;
+      });
+      if (modal.open) render3DEditor(s);
+    } else {
+      const x = eng.elements.find((z) => z.id === engineSel);
+      if (!x) return;
+      change(() => { x[f] = f === 'name' ? ev.target.value : Math.max(0, +ev.target.value || 0); });
+    }
+  });
+  // Overlay drag: move element / drag handle to reshape.
+  let engineDrag = null;
+  document.addEventListener('pointerdown', (ev) => {
+    if (!engineMode || page !== 'takeoff') return;
+    const g = ev.target.closest?.('[data-engine]');
+    if (!g) return;
+    const s = sheet(), eng = engineOf(s), x = eng.elements.find((z) => z.id === g.dataset.engine);
+    if (!x) return;
+    ev.preventDefault();
+    engineSel = x.id;
+    record();
+    engineDrag = {
+      id: x.id,
+      handle: ev.target.dataset?.engineHandle != null ? +ev.target.dataset.engineHandle : -1,
+      start: clamp(toDrawing(localPoint(ev))),
+      orig: JSON.parse(JSON.stringify(x.p)),
+    };
+    render();
+  });
+  document.addEventListener('pointermove', (ev) => {
+    if (!engineDrag) return;
+    const s = sheet(), eng = engineOf(s), x = eng.elements.find((z) => z.id === engineDrag.id);
+    if (!x) return;
+    const p = clamp(toDrawing(localPoint(ev)));
+    if (engineDrag.handle >= 0) x.p[engineDrag.handle] = p;
+    else x.p = engineDrag.orig.map(([a, b]) => [a + p[0] - engineDrag.start[0], b + p[1] - engineDrag.start[1]]);
+    draw();
+    const ov = $('#engine-overlay');
+    if (ov) ov.outerHTML = engineOverlay(s);
+  });
+  document.addEventListener('pointerup', () => {
+    if (!engineDrag) return;
+    engineDrag = null;
+    save();
+    render();
+  });
+  // 3D canvas orbit / select / drag-move / zoom
+  let drag3d = null;
+  document.addEventListener('pointerdown', (ev) => {
+    if (ev.target.id !== 'engine3dCanvas') return;
+    const rect = ev.target.getBoundingClientRect();
+    const pt = [(ev.clientX - rect.left) * (900 / rect.width), (ev.clientY - rect.top) * (620 / rect.height)];
+    const hit = [...hitPolys].reverse().find((f) => pointInPoly(pt, f.pts));
+    drag3d = { x: ev.clientX, y: ev.clientY, hit: hit?.m.id, moved: false };
+    if (hit) { modelSel = hit.m.id; record(); }
+  });
+  document.addEventListener('pointermove', (ev) => {
+    if (!drag3d || !modal.open) return;
+    const dx = ev.clientX - drag3d.x, dy = ev.clientY - drag3d.y;
+    if (Math.abs(dx) + Math.abs(dy) < 3) return;
+    const s = sheet();
+    if (drag3d.hit && drag3d.hit === modelSel && ev.shiftKey === false && drag3d.moved) {
+      const eng = engineOf(s), i = eng.model.findIndex((m) => m.id === modelSel);
+      if (i >= 0) {
+        const step = 0.01;
+        eng.model[i] = Engine3D.modify.move(eng.model[i], (dx - dy) * step, (-dx - dy) * step);
+        draw3D(s);
+      }
+    } else if (!drag3d.hit || ev.shiftKey) {
+      modelView.yaw += dx * 0.008;
+      modelView.pitch = Math.max(0.25, Math.min(1.35, modelView.pitch + dy * 0.005));
+      draw3D(s);
+    }
+    drag3d = { ...drag3d, x: ev.clientX, y: ev.clientY, moved: true };
+  });
+  document.addEventListener('pointerup', () => {
+    if (!drag3d) return;
+    const wasHit = drag3d.hit, moved = drag3d.moved;
+    drag3d = null;
+    if (modal.open && sheet()) { save(); render3DEditor(sheet()); }
+    else if (wasHit && !moved) render3DEditor(sheet());
+  });
+  document.addEventListener('wheel', (ev) => {
+    if (ev.target.id !== 'engine3dCanvas') return;
+    ev.preventDefault();
+    modelView.zoom = Math.max(0.3, Math.min(4, modelView.zoom * (ev.deltaY < 0 ? 1.12 : 0.89)));
+    draw3D(sheet());
+  }, { passive: false });
+  function pointInPoly(pt, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if (yi > pt[1] !== yj > pt[1] && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+}

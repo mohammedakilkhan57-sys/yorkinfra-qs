@@ -1,0 +1,6 @@
+.engine-bar { flex-wrap: wrap; }
+.engine-list .measurement { align-items: center; }
+#engine-overlay text { pointer-events: none; }
+#engine3dView { min-height: 420px; background: #eef3f7; border: 1px solid var(--rule, #d5dee6); border-radius: 10px; overflow: hidden; }
+#engine3dPanel .inspect label { display: block; margin: 6px 0; }
+#engine3dPanel .flow label { flex: 1 1 30%; }

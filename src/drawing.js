@@ -378,6 +378,7 @@ document.addEventListener(
 document.addEventListener('pointerdown', (ev) => {
   const el = ev.target.closest('#paper');
   if (!el || !sheet() || ev.button === 2 || drag) return;
+  if (typeof engineMode !== 'undefined' && engineMode && ev.target.closest('[data-engine]')) return;
   if (tool === 'template' && !space && ev.button === 0) {
     templatePoint(clamp(toDrawing(localPoint(ev))));
     return;

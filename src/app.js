@@ -310,6 +310,8 @@ function addSheets(items, sources = {}) {
     (prepared[0].vectors?.length ? 'Editable paths imported. ' : '') +
       'Pick two points a known distance apart.',
   );
+  // 3D engine: auto-detect/trace the imported 2D plan (verify-first overlay).
+  for (const s of prepared) autoDetectSheet(s, { silent: true });
 }
 function editSheet() {
   const s = sheet();
@@ -385,6 +387,7 @@ async function action(key) {
   if (a === 'qBillExport') return exportFile('xlsx');
   if (a.startsWith('q')) return calculatorAction(a, v);
   if (a.startsWith('cad')) return traceAction(a, v);
+  if (a === 'engineOpen' || a.startsWith('engine:')) return engineAction(key);
   switch (a) {
     case 'close':
       modal.close();
