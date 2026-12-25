@@ -1,0 +1,10 @@
+services:
+  app:
+    build: .
+    ports: ['3000:3000']
+    environment:
+      DATABASE_URL: postgres://qs:qs@db:5432/yorkinfra_qs
+  db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: qs, POSTGRES_PASSWORD: qs, POSTGRES_DB: yorkinfra_qs}
+    ports: ['5432:5432']

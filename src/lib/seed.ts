@@ -1,0 +1,1 @@
+export const boq=[{code:'BRK-01',section:'Masonry',desc:'Brickwork 230mm',unit:'cum',qty:42.5,rate:6800,ef:180,source:'2D',rev:'B',confidence:0.95},{code:'RCC-01',section:'Concrete',desc:'RCC M25 slab',unit:'cum',qty:18.2,rate:9200,ef:320,source:'3D',rev:'B',confidence:0.9}];
