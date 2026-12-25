@@ -275,8 +275,21 @@ const Engine3D = (() => {
     const len = lengthPx(x) * s;
     const area = x.p.length >= 3 ? polygonArea(x.p) * s * s : 0;
     const thick = x.thicknessPx && s ? x.thicknessPx * s : x.thickness || 0.23;
-    if (x.kind === 'wall')
-      return { length: len, thickness: thick, faceArea: len * x.height, volume: len * thick * x.height, unit: 'm³', qty: len * thick * x.height };
+    if (x.kind === 'wall') {
+      // Raster (image) traces run ink-extent to ink-extent, i.e. outer corner
+      // to outer corner. Centreline QS length deducts one wall thickness for
+      // the two corner junctions (sample villa: 827px outer = 16.54 m at
+      // 0.02 m/px, dimensioned centreline 816px = 16.32 m). Paired-face
+      // vector walls already sit on the centreline, manual walls are placed
+      // by the user — neither is adjusted.
+      const centreline = x.source === 'image' && !x.thicknessPx && len > thick;
+      const length = centreline ? len - thick : len;
+      return {
+        length, grossLength: len, centreline, thickness: thick,
+        faceArea: length * x.height, volume: length * thick * x.height,
+        unit: 'm³', qty: length * thick * x.height,
+      };
+    }
     if (x.kind === 'room' || x.kind === 'slab')
       return { perimeter: len, area, volume: area * (x.height || 0.15), unit: 'm²', qty: area };
     return {
@@ -340,7 +353,7 @@ const Engine3D = (() => {
         model.push({
           id: nid('m3'), sourceId: x.id, kind: 'wall', name: x.name,
           x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z: elevOf(x), floorKey: x.floorKey, elevation: elevOf(x),
-          length: Math.max(0.1, dist(a, c)), width: q.thickness, height: x.height || 3,
+          length: Math.max(0.1, q.length || dist(a, c)), width: q.thickness, height: x.height || 3,
           angle: (Math.atan2(c[1] - a[1], c[0] - a[0]) * 180) / Math.PI,
           material: x.material, level: x.level, verified: !!x.verified, status: x.status,
         });
@@ -763,7 +776,7 @@ function engineInspector() {
       '</div></div>';
   }
   const floorEdit =
-    '<div class="pad"><div class="flow"><b class="grow">Floor</b><span class="tiny muted">' +
+    '<div class="pad"><div class="flow engine-floor-head"><b class="grow">Floor</b><span class="tiny muted">' +
     (s.floorDetect?.key
       ? 'detected ' + e(s.floorDetect.label) + ' ' + Math.round(s.floorDetect.confidence * 100) + '% (' + e(s.floorDetect.source) + ')'
       : 'not detected') +
@@ -923,8 +936,15 @@ function engineToBOQ(s) {
       project.groups.push(mk('E3-WALL', 'Walls (3D engine trace)', 'volume', 'm³',
         walls.map((x) => {
           const q = Engine3D.quantities(x, scale);
-          const [a, b] = [x.p[0], x.p[x.p.length - 1]];
+          let [a, b] = [x.p[0], x.p[x.p.length - 1]];
           const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+          // Match the centreline-corrected length so the BOQ mark area
+          // (length x thickness) equals quantities().volume / height.
+          if (q.centreline) {
+            const inset = (q.thickness / scale) / 2, ux = dx / L, uy = dy / L;
+            a = [a[0] + ux * inset, a[1] + uy * inset];
+            b = [b[0] - ux * inset, b[1] - uy * inset];
+          }
           const t = (q.thickness / scale) / 2, nx = (-dy / L) * t, ny = (dx / L) * t;
           return { id: id(), sheet: s.id, name: x.name, p: [[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]] };
         }), 3));
@@ -983,7 +1003,15 @@ function render3DEditor(s) {
   if (!host || !panel) return;
   const model = engineOf(s).model,
     sel = model.find((m) => m.id === modelSel);
-  host.innerHTML = '<canvas id="engine3dCanvas" width="900" height="620" style="width:100%;height:100%;touch-action:none;cursor:grab"></canvas>';
+  // Backing store matches the laid-out host (x devicePixelRatio) so the
+  // model is drawn at the size it is shown — a fixed 900x620 canvas in a
+  // grid track sized by min-content overflowed the dialog / looked blank.
+  const cw = Math.max(280, host.clientWidth || 640),
+    ch = Math.max(240, host.clientHeight || 420),
+    dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+  host.innerHTML =
+    '<canvas id="engine3dCanvas" width="' + Math.round(cw * dpr) + '" height="' + Math.round(ch * dpr) +
+    '" style="touch-action:none;cursor:grab" aria-label="3D model view"></canvas>';
   draw3D(s);
   const qtyUnit = sel ? (sel.kind === 'wall' ? 'm³' : sel.kind === 'door' || sel.kind === 'window' ? 'No.' : 'm²') : '';
   panel.innerHTML =
@@ -1024,39 +1052,67 @@ function draw3D(s) {
   const canvas = $('#engine3dCanvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d'),
-    model = engineOf(s).model;
+    model = engineOf(s).model.filter((m) =>
+      [m.x, m.y, m.length, m.width, m.height].every(Number.isFinite));
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#eef3f7';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const all = model.flatMap((m) => m.poly || [[m.x - m.length / 2, m.y - m.width / 2], [m.x + m.length / 2, m.y + m.width / 2]]);
-  if (!all.length) return;
-  const b = Engine3D.bbox(all),
-    span = Math.max(b.x1 - b.x0, b.y1 - b.y0, 1);
-  const k = (Math.min(canvas.width, canvas.height) * 0.72 * modelView.zoom) / span;
-  const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
-  const proj = ([x, y], z = 0) => {
-    const dx = x - cx, dy = y - cy;
-    const rx = dx * Math.cos(modelView.yaw) - dy * Math.sin(modelView.yaw);
-    const ry = dx * Math.sin(modelView.yaw) + dy * Math.cos(modelView.yaw);
-    return [canvas.width / 2 + rx * k, canvas.height * 0.62 + ry * k * Math.sin(modelView.pitch) - z * k];
+  if (!model.length) {
+    ctx.fillStyle = '#485669';
+    ctx.font = '600 16px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('No 3D elements yet — accept traced elements, then Generate 3D.', canvas.width / 2, canvas.height / 2);
+    hitPolys = [];
+    return;
+  }
+  const footOf = (m) => {
+    if (m.poly && m.kind !== 'wall') return m.poly;
+    const r = ((m.angle || 0) * Math.PI) / 180, ux = Math.cos(r), uy = Math.sin(r), vx = -uy, vy = ux;
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [
+      m.x + (a * m.length / 2) * ux + (c * m.width / 2) * vx,
+      m.y + (a * m.length / 2) * uy + (c * m.width / 2) * vy,
+    ]);
   };
-  // grid
+  const parts = model.map((m) => ({ m, foot: footOf(m), z0: m.z || 0, z1: (m.z || 0) + m.height }));
+  const all = parts.flatMap((x) => x.foot);
+  const b = Engine3D.bbox(all), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+  // Unit-scale projection, then fit its actual bounds (footprint + height +
+  // floor elevation) into the canvas. The old span-only scale centred at
+  // 62% height could push tall/elevated models off-canvas (blank view).
+  const raw = ([x, y], z = 0) => {
+    const dx = x - cx, dy = y - cy;
+    return [
+      dx * Math.cos(modelView.yaw) - dy * Math.sin(modelView.yaw),
+      (dx * Math.sin(modelView.yaw) + dy * Math.cos(modelView.yaw)) * Math.sin(modelView.pitch) - z,
+    ];
+  };
+  const zBase = Math.min(...parts.map((x) => x.z0));
+  const projected = [
+    ...parts.flatMap((x) => x.foot.flatMap((p) => [raw(p, x.z0), raw(p, x.z1)])),
+    // Grid corners at the model base elevation, so the grid fits too.
+    raw([b.x0, b.y0], zBase), raw([b.x1, b.y0], zBase),
+    raw([b.x0, b.y1], zBase), raw([b.x1, b.y1], zBase),
+  ];
+  const pb = Engine3D.bbox(projected);
+  const pad = 36;
+  const k = Math.min(
+    (canvas.width - pad * 2) / Math.max(pb.x1 - pb.x0, 0.01),
+    (canvas.height - pad * 2) / Math.max(pb.y1 - pb.y0, 0.01),
+  ) * modelView.zoom;
+  const pcx = (pb.x0 + pb.x1) / 2, pcy = (pb.y0 + pb.y1) / 2;
+  const proj = (p, z = 0) => {
+    const q = raw(p, z);
+    return [canvas.width / 2 + (q[0] - pcx) * k, canvas.height / 2 + (q[1] - pcy) * k];
+  };
+  // grid (1 m, capped so huge models do not draw thousands of lines)
   ctx.strokeStyle = '#d5dee6';
-  for (let i = Math.floor(b.x0); i <= b.x1; i++) { const a = proj([i, b.y0]), c = proj([i, b.y1]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...c); ctx.stroke(); }
-  for (let i = Math.floor(b.y0); i <= b.y1; i++) { const a = proj([b.x0, i]), c = proj([b.x1, i]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...c); ctx.stroke(); }
+  ctx.lineWidth = 1;
+  const step = Math.max(1, Math.ceil(Math.max(b.x1 - b.x0, b.y1 - b.y0) / 40));
+  for (let i = Math.floor(b.x0); i <= b.x1; i += step) { const a = proj([i, b.y0], zBase), c = proj([i, b.y1], zBase); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...c); ctx.stroke(); }
+  for (let i = Math.floor(b.y0); i <= b.y1; i += step) { const a = proj([b.x0, i], zBase), c = proj([b.x1, i], zBase); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...c); ctx.stroke(); }
   const faces = [];
   const colors = { wall: '#c96f5a', floor: '#9fc5b8', slab: '#8aa3b8', door: '#8a5a33', window: '#5a9ec9' };
-  for (const m of model) {
-    let foot;
-    if (m.poly && m.kind !== 'wall') foot = m.poly;
-    else {
-      const r = ((m.angle || 0) * Math.PI) / 180, ux = Math.cos(r), uy = Math.sin(r), vx = -uy, vy = ux;
-      foot = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [
-        m.x + (a * m.length / 2) * ux + (c * m.width / 2) * vx,
-        m.y + (a * m.length / 2) * uy + (c * m.width / 2) * vy,
-      ]);
-    }
-    const z0 = m.z || 0, z1 = z0 + m.height;
+  for (const { m, foot, z0, z1 } of parts) {
     const depth = foot.reduce((a, p) => a + (p[0] - cx) * Math.sin(modelView.yaw) + (p[1] - cy) * Math.cos(modelView.yaw), 0) / foot.length;
     faces.push({ m, pts: foot.map((p) => proj(p, z1)), depth: depth + 0.01, top: true });
     for (let i = 0; i < foot.length; i++) {
@@ -1185,7 +1241,10 @@ if (typeof document !== 'undefined') {
   document.addEventListener('pointerdown', (ev) => {
     if (ev.target.id !== 'engine3dCanvas') return;
     const rect = ev.target.getBoundingClientRect();
-    const pt = [(ev.clientX - rect.left) * (900 / rect.width), (ev.clientY - rect.top) * (620 / rect.height)];
+    const pt = [
+      (ev.clientX - rect.left) * (ev.target.width / rect.width),
+      (ev.clientY - rect.top) * (ev.target.height / rect.height),
+    ];
     const hit = [...hitPolys].reverse().find((f) => pointInPoly(pt, f.pts));
     drag3d = { x: ev.clientX, y: ev.clientY, hit: hit?.m.id, moved: false };
     if (hit) { modelSel = hit.m.id; record(); }
