@@ -778,8 +778,8 @@ function engineInspector() {
   // Inline layout: this panel must not overlap even if engine3d.css is
   // stale/missing in the browser cache (live retest failure).
   const floorEdit =
-    '<div class="pad"><div class="flow engine-floor-head" style="display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline">' +
-    '<b style="flex:1 1 auto;min-width:0">Floor</b><span class="tiny muted" style="overflow-wrap:anywhere;text-align:right">' +
+    '<div class="pad" data-yqs-build="20261226b"><div class="engine-floor-head" style="display:block;min-width:0">' +
+    '<b style="display:block">Floor</b><span class="tiny muted" style="display:block;overflow-wrap:anywhere;margin:2px 0 8px">' +
     (s.floorDetect?.key
       ? 'detected ' + e(s.floorDetect.label) + ' ' + Math.round(s.floorDetect.confidence * 100) + '% (' + e(s.floorDetect.source) + ')'
       : 'not detected') +
@@ -995,27 +995,24 @@ function show3DEditor(s, usedPending, unscaled) {
   modal.classList.add('model-dialog');
   // Inline sizing: do not depend on engine3d.css being the fresh copy —
   // a cached stylesheet left the panel full-width with h-scroll live.
-  modal.style = modal.style || {};
-  modal.style.width = 'min(1180px,96vw)';
-  modal.style.maxWidth = '96vw';
-  modal.style.maxHeight = '94dvh';
-  modal.style.overflow = 'hidden';
-  modal.style.boxSizing = 'border-box';
+  if (modal.setAttribute)
+    modal.setAttribute('style',
+      'width:min(1180px,96vw);max-width:96vw;max-height:94dvh;overflow:hidden;box-sizing:border-box');
   modal.addEventListener('close', () => {
     modal.classList.remove('model-dialog');
     if (modal.removeAttribute) modal.removeAttribute('style');
   }, { once: true });
   dialog(
     '3D model from 2D · Modify',
-    '<div class="model-grid" style="display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr);gap:16px;align-items:start;min-width:0">' +
-      '<div id="engine3dView" style="position:relative;min-width:0;height:clamp(340px,62dvh,620px);background:#eef3f7;border:1px solid #d5dee6;border-radius:10px;overflow:hidden"></div>' +
-      '<div class="stack" id="engine3dPanel" style="min-width:0;max-height:clamp(340px,62dvh,620px);overflow-y:auto;overflow-x:hidden"></div></div>' +
+    '<div class="model-grid" data-yqs-build="20261226b" style="display:flex;gap:16px;align-items:flex-start;min-width:0;width:100%;box-sizing:border-box">' +
+      '<div id="engine3dView" style="position:relative;flex:1 1 62%;min-width:0;height:clamp(340px,62dvh,620px);background:#eef3f7;border:1px solid #d5dee6;border-radius:10px;overflow:hidden;box-sizing:border-box"></div>' +
+      '<div class="stack" id="engine3dPanel" style="flex:0 1 340px;min-width:0;max-height:clamp(340px,62dvh,620px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box"></div></div>' +
       '<p class="tiny muted">' +
       (usedPending ? 'Generated from pending candidates — accept/verify in the overlay. ' : '') +
       (unscaled ? 'Sheet uncalibrated: model uses an assumed scale — calibrate and regenerate. ' : '') +
-      'Drag background to orbit, scroll to zoom, click an element to edit, drag a selected element to move it. Estimate only — QS sign-off required.</p>',
+      'Drag background to orbit, scroll to zoom, click an element to edit, drag a selected element to move it. Estimate only — QS sign-off required. <span data-yqs-build="20261226b">Build 20261226b</span></p>',
   );
-  const content = modal.querySelector('.content');
+  const content = modal.querySelector ? modal.querySelector('.content') : null;
   if (content) {
     content.style.overflowX = 'hidden';
     content.style.overflowY = 'auto';
@@ -1023,6 +1020,9 @@ function show3DEditor(s, usedPending, unscaled) {
     content.style.boxSizing = 'border-box';
   }
   render3DEditor(s);
+  if (typeof requestAnimationFrame === 'function')
+    requestAnimationFrame(() => { if (modal.open) render3DEditor(s); });
+  setTimeout(() => { if (modal.open) render3DEditor(s); }, 120);
 }
 function render3DEditor(s) {
   const host = $('#engine3dView'),

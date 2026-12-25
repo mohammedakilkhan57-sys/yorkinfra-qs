@@ -1314,9 +1314,12 @@ kbd {
   width: min(1020px, 95vw);
 }
 .model-grid {
-  display: grid;
-  grid-template-columns: 1.7fr 1fr;
+  display: flex;
   gap: 18px;
+  align-items: flex-start;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 #modelView {
   position: relative;
@@ -1345,7 +1348,6 @@ kbd {
 }
 @media (max-width: 740px) {
   .model-grid {
-    display: flex;
     flex-direction: column;
   }
   #modelView {

@@ -14,7 +14,7 @@ const U = require('../src/units.js');
 
 test('3D dialog CSS: fitted canvas left, panel right, no horizontal scroll', () => {
   const css = fs.readFileSync(path.join(root, 'src/engine3d.css'), 'utf8');
-  assert.match(css, /grid-template-columns:\s*minmax\(0,\s*1\.7fr\)\s*minmax\(260px,\s*1fr\)/);
+  assert.match(css, /dialog\.model-dialog \.model-grid \{[^}]*display: flex;/);
   assert.match(css, /#engine3dView canvas\s*\{[^}]*position:\s*absolute/);
   assert.match(css, /overflow-x:\s*hidden/);
   assert.match(css, /@media \(max-width: 820px\)/);
@@ -138,10 +138,10 @@ test('live cache/layout: cache-busted assets, inline critical + dialog/floor lay
   assert.match(html, /\.engine-floor\{[^}]*minmax\(0,1fr\) minmax\(0,104px\)/);
   // Dialog + floor markup carry inline layout (selector/cache-proof).
   const js = fs.readFileSync(path.join(root, 'src/engine3d.js'), 'utf8');
-  assert.match(js, /modal\.style\.width = 'min\(1180px,96vw\)'/);
-  assert.match(js, /class="model-grid" style="display:grid;grid-template-columns:minmax\(0,1\.7fr\) minmax\(260px,1fr\)/);
-  assert.match(js, /id="engine3dView" style="position:relative;min-width:0;height:clamp/);
-  assert.match(js, /id="engine3dPanel" style="min-width:0;[^"]*overflow-x:hidden/);
+  assert.match(js, /modal\.setAttribute\('style',\s*'width:min\(1180px,96vw\)/);
+  assert.match(js, /class="model-grid" data-yqs-build="20261226b" style="display:flex;/);
+  assert.match(js, /id="engine3dView" style="position:relative;flex:1 1 62%;min-width:0;height:clamp/);
+  assert.match(js, /id="engine3dPanel" style="flex:0 1 340px;min-width:0;[^"]*overflow-x:hidden/);
   assert.match(js, /position:absolute;inset:0;display:block;width:100%;height:100%/);
   assert.match(js, /class="engine-floor" style="display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,104px\)/);
   assert.match(js, /data-engine-floor style="display:block;width:100%/);
